@@ -29,21 +29,29 @@ protected:
 	/* Container A: Identity Tags in Flow Component.
 	 * Container B: Identity Tags listed above. */
 	UPROPERTY(EditAnywhere, Category = "ObservedComponent")
-	EFlowTagContainerMatchType IdentityMatchType;
+	EFlowTagContainerMatchType IdentityMatchType = EFlowTagContainerMatchType::HasAnyExact;
 
 	/* This node will become Completed, if Success Limit > 0 and Success Count reaches this limit.
 	 * Set this to zero, if you'd like receive events indefinitely (node would finish work only if explicitly Stopped). */
 	UPROPERTY(EditAnywhere, Category = "Lifetime", meta = (ClampMin = 0))
-	int32 SuccessLimit;
+	int32 SuccessLimit = 1;
 
 	/* This node will become Completed, if Success Limit > 0 and Success Count reaches this limit. */
 	UPROPERTY(VisibleAnywhere, Category = "Lifetime", SaveGame)
-	int32 SuccessCount;
+	int32 SuccessCount = 0;
 
 	TMap<TWeakObjectPtr<AActor>, TWeakObjectPtr<UFlowComponent>> RegisteredActors;
 
-protected:
+public:
 	virtual void ExecuteInput(const FName& PinName) override;
+
+protected:
+	virtual void FastForwardInput(const FName& PinName, const FName& OutputPinName) override;
+
+public:
+	virtual bool CanFastForward(const FName& InputPinName, const FName& OutputPinName) const override;
+
+protected:
 	virtual void OnLoad_Implementation() override;
 
 	virtual void StartObserving();
@@ -67,13 +75,17 @@ protected:
 	UFUNCTION()
 	virtual void OnEventReceived();
 
+	/* Emulates the game event this node waits for at its source. */
+	virtual void FastForwardEvent() {}
+
+public:
 	virtual void Cleanup() override;
 
 #if WITH_EDITOR
-public:
 	virtual FString GetNodeDescription() const override;
-	virtual EDataValidationResult ValidateNode() override;
-
 	virtual FString GetStatusString() const override;
+	
+protected:	
+	virtual EDataValidationResult ValidateNode() override;
 #endif
 };

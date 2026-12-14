@@ -3,8 +3,9 @@
 
 #include "EdGraph/EdGraphSchema.h"
 #include "Templates/SubclassOf.h"
+#include "Templates/SharedPointer.h"
 
-#include "Asset/FlowPinTypeMatchPolicy.h"
+#include "Policies/FlowPinTypeMatchPolicy.h"
 #include "FlowGraphSchema.generated.h"
 
 class UFlowAsset;
@@ -14,6 +15,8 @@ class UFlowNodeBase;
 class UFlowGraphNode;
 struct FFlowPinType;
 class UFlowGraphNode_Reroute;
+
+class SGraphPin;
 
 DECLARE_MULTICAST_DELEGATE(FFlowGraphSchemaRefresh);
 
@@ -36,6 +39,7 @@ private:
 	static TMap<TSubclassOf<UFlowNodeBase>, TSubclassOf<UEdGraphNode>> GraphNodesByFlowNodes;
 
 	static bool bBlueprintCompilationPending;
+	static bool bGatherNodesPendingAfterPIE;
 
 public:
 	static void SubscribeToAssetChanges();
@@ -66,9 +70,10 @@ public:
 	virtual bool CanShowDataTooltipForPin(const UEdGraphPin& Pin) const override;
 	// --
 
-	static const FFlowPinType* LookupDataPinTypeForPinCategory(const FName& PinCategory);
+	// Lets a schema substitute its own widget for a pin before Flow falls back to its default pin widgets.
+	virtual TSharedPtr<SGraphPin> CreatePinWidget(UEdGraphPin* InPin) const { return nullptr; }
 
-	void EnsurePinTypesInitialized();
+	static const FFlowPinType* LookupDataPinTypeForPinCategory(const FName& PinCategory);
 
 	bool ArePinSubCategoryObjectsCompatible(
 		const UStruct* OutputStruct,
@@ -87,7 +92,7 @@ public:
 	 *
 	 * @return	true if the pin types are compatible.
 	 */
-	virtual bool ArePinTypesCompatible(const FEdGraphPinType& Output, const FEdGraphPinType& Input, const UClass* CallingContext = NULL, bool bIgnoreArray = false) const;
+	virtual bool ArePinTypesCompatible(const UEdGraphPin& OutputPin, const UEdGraphPin& InputPin, const UClass* CallingContext = NULL, bool bIgnoreArray = false) const;
 
 	/**
 	 * Returns the connection response for connecting PinA to PinB, which have already been determined to be compatible
@@ -103,11 +108,8 @@ public:
 	virtual const FPinConnectionResponse DetermineConnectionResponseOfCompatibleTypedPins(const UEdGraphPin* PinA, const UEdGraphPin* PinB, const UEdGraphPin* InputPin, const UEdGraphPin* OutputPin) const;
 
 	virtual void GetGraphNodeContextActions(FGraphContextMenuBuilder& ContextMenuBuilder, int32 SubNodeFlags) const;
-
 	virtual bool ShouldAlwaysPurgeOnModification() const override { return false; }
-	
 	static bool IsAddOnAllowedForSelectedObjects(const TArray<UObject*>& SelectedObjects, const UFlowNodeAddOn* AddOnTemplate);
-
 	// --
 
 	static void UpdateGeneratedDisplayNames();
@@ -118,21 +120,15 @@ public:
 
 	static bool IsPIESimulating();
 
+	static const UFlowNodeBase* GetFlowNodeBaseForPin(const UEdGraphPin& EdGraphPin);
+	static const UFlowAsset* GetFlowAssetForPin(const UEdGraphPin& EdGraphPin);
+
 protected:
-
-	/* These are the policies for matching data pin types. */
-	UPROPERTY(Transient)
-	TMap<FName, FFlowPinTypeMatchPolicy> PinTypeMatchPolicies;
-
-	/* TODO (gtaylor) The mechanism for customizing PinTypeMatchPolicies will need some revision.
-	 * I am going with a simple virtual method on schema For Now(tm) but expect a revision in how this is done, in the future. */
-	virtual void InitializedPinTypes();
-
 	static UFlowGraphNode* CreateDefaultNode(UEdGraph& Graph, const TSubclassOf<UFlowNode>& NodeClass, const FVector2f& Offset, bool bPlacedAsGhostNode);
 
 	/* Helper to break incompatible connections on a set of pins. */
 	template <bool bIsInputPins>
-	void BreakIncompatibleConnections(UFlowGraphNode_Reroute* RerouteNode, const TArray<UEdGraphPin*>& Pins, FEdGraphPinType NewType) const;
+	void BreakIncompatibleConnections(UFlowGraphNode_Reroute* RerouteNode, const TArray<UEdGraphPin*>& Pins, const UEdGraphPin& TypeFromPin) const;
 
 	/* Handles post-connection notifications for affected nodes. */
 	void NotifyNodesChanged(UFlowGraphNode* NodeA, UFlowGraphNode* NodeB, UEdGraph* Graph) const;
@@ -149,7 +145,13 @@ private:
 	static void OnBlueprintPreCompile(UBlueprint* Blueprint);
 	static void OnBlueprintCompiled();
 	static void OnHotReload(EReloadCompleteReason ReloadCompleteReason);
+	static void OnShutdownPIE(const bool bIsSimulating);
 
+public:	
+	/** Rebuilds cached native Flow node and AddOn classes after a class reload. */
+	static void RefreshNativeNodeCache();
+
+private:	
 	static void GatherNativeNodesOrAddOns(const TSubclassOf<UFlowNodeBase>& FlowNodeBaseClass, TArray<UClass*>& InOutNodesOrAddOnsArray);
 	static void GatherNodes();
 

@@ -3,16 +3,19 @@
 
 #include "AssetTypeCategories.h"
 #include "IAssetTypeActions.h"
-#include "Modules/ModuleInterface.h"
+#include "Modules/ModuleManager.h"
 #include "PropertyEditorDelegates.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/IToolkit.h"
 
 class FSlateStyleSet;
 class FToolBarBuilder;
+class IPropertyTypeIdentifier;
 struct FGraphPanelPinConnectionFactory;
 
 class FFlowAssetEditor;
+class UEdGraphNode;
+class UEdGraphPin;
 class UFlowAsset;
 
 struct FLOWEDITOR_API FFlowAssetCategoryPaths : EAssetCategoryPaths
@@ -29,7 +32,12 @@ private:
 	TArray<TSharedRef<IAssetTypeActions>> RegisteredAssetActions;
 	TSet<FName> CustomClassLayouts;
 	TSet<FName> CustomStructLayouts;
+	TSharedPtr<IPropertyTypeIdentifier> FlowDataPinValueInstancedStructIdentifier;
+	TSharedPtr<class FFlowActorDetails> ActorDetails;
 
+	FDelegateHandle AssetUpdatedHandle;
+	FDelegateHandle AssetRenamedHandle;
+	FDelegateHandle AssetRemovedHandle;
 	bool bIsRegisteredForAssetChanges = false;
 
 public:
@@ -39,13 +47,13 @@ public:
 	void RegisterForAssetChanges();
 
 private:
-	void TrySetFlowNodeDisplayStyleDefaults() const;
+	static void TrySetFlowNodeDisplayStyleDefaults();
 
 	void RegisterAssets();
 	void UnregisterAssets();
 
 	void RegisterDetailCustomizations();
-	void UnregisterDetailCustomizations();
+	void UnregisterDetailCustomizations() const;
 
 	void RegisterCustomClassLayout(const TSubclassOf<UObject> Class, const FOnGetDetailCustomizationInstance DetailLayout);
 	void RegisterCustomStructLayout(const UScriptStruct& Struct, const FOnGetPropertyTypeCustomizationInstance DetailLayout);
@@ -55,14 +63,14 @@ public:
 	FDelegateHandle ModulesChangedHandle;
 
 private:
-	void ModulesChangesCallback(FName ModuleName, EModuleChangeReason ReasonForChange) const;
-	void RegisterAssetIndexers() const;
+	static void ModulesChangesCallback(FName ModuleName, EModuleChangeReason ReasonForChange);
+	static void RegisterAssetIndexers();
 
-	void CreateFlowToolbar(FToolBarBuilder& ToolbarBuilder) const;
+	static void JumpToNodeFromLogToken(UObject* Asset, const UEdGraphNode* Node, const UEdGraphPin* Pin);
 
 public:
 	static TSharedRef<FFlowAssetEditor> CreateFlowAssetEditor(const EToolkitMode::Type Mode, const TSharedPtr<IToolkitHost>& InitToolkitHost, UFlowAsset* FlowAsset);
 
-	void OnAssetUpdated(const FAssetData& AssetData);
-	void OnAssetRenamed(const FAssetData& AssetData, const FString& OldObjectPath);
+	static void OnAssetUpdated(const FAssetData& AssetData);
+	static void OnAssetRenamed(const FAssetData& AssetData, const FString& OldObjectPath);
 };

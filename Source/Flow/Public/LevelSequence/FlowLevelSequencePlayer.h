@@ -4,6 +4,7 @@
 #include "LevelSequencePlayer.h"
 #include "FlowLevelSequencePlayer.generated.h"
 
+class AFlowLevelSequenceActor;
 class UFlowNode;
 
 /**
@@ -12,7 +13,7 @@ class UFlowNode;
 UCLASS()
 class FLOW_API UFlowLevelSequencePlayer : public ULevelSequencePlayer
 {
-	GENERATED_UCLASS_BODY()
+	GENERATED_BODY()
 
 private:
 	/* Most likely this is a UFlowNode_PlayLevelSequence or its child. */
@@ -20,16 +21,18 @@ private:
 	TObjectPtr<UFlowNode> FlowEventReceiver;
 
 public:
-	/* Variant of ULevelSequencePlayer::CreateLevelSequencePlayer. */
+	/* Variant of ULevelSequencePlayer::CreateLevelSequencePlayer.
+	 * ActorClass has to be a child of AFlowLevelSequenceActor, nullptr spawns AFlowLevelSequenceActor. */
 	static UFlowLevelSequencePlayer* CreateFlowLevelSequencePlayer(
 		const UObject* WorldContextObject,
 		ULevelSequence* LevelSequence,
-		FMovieSceneSequencePlaybackSettings Settings,
-		FLevelSequenceCameraSettings CameraSettings,
-		AActor* TransformOriginActor,
+		const FMovieSceneSequencePlaybackSettings& Settings,
+		const FLevelSequenceCameraSettings InCameraSettings,
+		const AActor* TransformOriginActor,
 		const bool bReplicates,
 		const bool bAlwaysRelevant,
-		ALevelSequenceActor*& OutActor);
+		TObjectPtr<AFlowLevelSequenceActor>& OutActor,
+		TSubclassOf<AFlowLevelSequenceActor> ActorClass = nullptr);
 
 	void SetFlowEventReceiver(UFlowNode* FlowNode) { FlowEventReceiver = FlowNode; }
 

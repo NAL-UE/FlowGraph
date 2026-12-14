@@ -1,4 +1,4 @@
-﻿// Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
+// Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
 using UnrealBuildTool;
 
 public class FlowDebugger : ModuleRules
@@ -11,7 +11,9 @@ public class FlowDebugger : ModuleRules
 			"Flow"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] {
+		PrivateDependencyModuleNames.AddRange(
+		[
+			"AssetRegistry",
 			"Core",
 			"CoreUObject",
 			"DeveloperSettings",

@@ -19,18 +19,30 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Notify")
 	FGameplayTagContainer NotifyTags;
 
+	/* If true, received Notify Tag must exactly match one of Notify Tags.
+	 * If false, a child of any Notify Tag also matches. */
+	UPROPERTY(EditAnywhere, Category = "Notify")
+	bool bExactMatch = true;
+
 	/* If true, node will check given Notify Tag is present in the Recently Sent Notify Tags.
 	 * This might be helpful in multiplayer, if client-side Flow Node started work after server sent the Notify. */
 	UPROPERTY(EditAnywhere, Category = "Notify")
-	bool bRetroactive;
+	bool bRetroactive = false;
 
 	virtual void ObserveActor(TWeakObjectPtr<AActor> Actor, TWeakObjectPtr<UFlowComponent> Component) override;
 	virtual void ForgetActor(TWeakObjectPtr<AActor> Actor, TWeakObjectPtr<UFlowComponent> Component) override;
 
 	virtual void OnNotifyFromComponent(UFlowComponent* Component, const FGameplayTag& Tag);
+
+	virtual void FastForwardEvent() override;
 	
 #if WITH_EDITOR
 public:
 	virtual FString GetNodeDescription() const override;
+#endif
+
+#if WITH_EDITOR
+public:
+	virtual const FFlowAgentDoc& GetAgentDoc() const override;
 #endif
 };

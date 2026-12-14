@@ -1,20 +1,16 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
 #pragma once
 
-#include "Types/FlowPinEnums.h"
-#include "Types/FlowPinTypeName.h"
-
+#include "Containers/CircularBuffer.h"
+#include "EdGraph/EdGraphPin.h"
 #include "Templates/SubclassOf.h"
 #include "UObject/ObjectMacros.h"
-#include "Types/FlowPinTypeNamesStandard.h"
-#include "EdGraph/EdGraphPin.h"
 
+#include "Types/FlowPinEnums.h"
+#include "Types/FlowPinTypeName.h"
+#include "Types/FlowPinTypeNamesStandard.h"
 #include "FlowPin.generated.h"
 
-class UEnum;
-class UClass;
-class UObject;
-class IPropertyHandle;
 struct FFlowPinType;
 
 USTRUCT(BlueprintType, meta = (HasNativeMake = "/Script/Flow.FlowDataPinBlueprintLibrary.MakeStruct", HasNativeBreak = "/Script/Flow.FlowDataPinBlueprintLibrary.BreakStruct"))
@@ -24,18 +20,16 @@ struct FLOW_API FFlowPin
 
 	/* A logical name, used during execution of pin. */
 	UPROPERTY(EditDefaultsOnly, Category = FlowPin)
-	FName PinName;
+	FName PinName = NAME_None;
 
-	/* An optional Display Name, you can use it to override PinName without the need to update graph connections. */
+#if WITH_EDITORONLY_DATA
+	/* Optional Display Name, you can use it to override PinName without the need to update graph connections. */
 	UPROPERTY(EditDefaultsOnly, Category = FlowPin)
 	FText PinFriendlyName;
 
 	UPROPERTY(EditDefaultsOnly, Category = FlowPin)
 	FString PinToolTip;
-
-	/* Deprecated PinType, use PinTypeName instead (all standard names are defined in FFlowPinTypeNamesStandard). */
-	UPROPERTY(Meta = (DeprecatedProperty, DeprecationMessage = "Use PinTypeName instead"))
-	EFlowPinType PinType = EFlowPinType::Invalid;
+#endif
 
 	/* Only supporting None (Single) or Array for now(tm) for data pins via EFlowMultiType. */
 	UPROPERTY()
@@ -51,10 +45,7 @@ protected:
 	TWeakObjectPtr<UObject> PinSubCategoryObject;
 
 public:
-	FFlowPin()
-		: PinName(NAME_None)
-	{
-	}
+	FFlowPin() = default;
 
 	FFlowPin(const FFlowPin& InFlowPin) = default;
 	FFlowPin(FFlowPin&& InFlowPin) = default;
@@ -66,18 +57,127 @@ public:
 	{
 	}
 
-	explicit FFlowPin(const FString& InPinName)
-		: PinName(*InPinName)
+	explicit FFlowPin(const FName& InPinName, const FText& InPinFriendlyName)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const FName& InPinName, const FText& InPinFriendlyName, const FString& InPinTooltip)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+		, PinToolTip(InPinTooltip)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const FName& InPinName, const FText& InPinFriendlyName, const FFlowPinTypeName& InTypeName, UObject* OptionalSubCategoryObject = nullptr)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+#endif
+	{
+		SetPinTypeName(InTypeName);
+		SetPinSubCategoryObject(OptionalSubCategoryObject);
+	}
+
+	explicit FFlowPin(const FName& InPinName, const FFlowPinTypeName& InTypeName, UObject* OptionalSubCategoryObject = nullptr)
+		: PinName(InPinName)
+	{
+		SetPinTypeName(InTypeName);
+		SetPinSubCategoryObject(OptionalSubCategoryObject);
+	}
+
+	explicit FFlowPin(const FStringView InPinName)
+		: PinName(InPinName)
+	{
+	}
+
+	explicit FFlowPin(const FStringView InPinName, const FText& InPinFriendlyName)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const FStringView InPinName, const FString& InPinTooltip)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinToolTip(InPinTooltip)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const FStringView InPinName, const FText& InPinFriendlyName, const FString& InPinTooltip)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+		, PinToolTip(InPinTooltip)
+#endif
 	{
 	}
 
 	explicit FFlowPin(const FText& InPinName)
-		: PinName(*InPinName.ToString())
+		: PinName(InPinName.ToString())
+	{
+	}
+
+	explicit FFlowPin(const FText& InPinName, const FText& InPinFriendlyName)
+		: PinName(InPinName.ToString())
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const FText& InPinName, const FString& InPinTooltip)
+		: PinName(InPinName.ToString())
+#if WITH_EDITORONLY_DATA
+		, PinToolTip(InPinTooltip)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const FText& InPinName, const FText& InPinFriendlyName, const FString& InPinTooltip)
+		: PinName(InPinName.ToString())
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+		, PinToolTip(InPinTooltip)
+#endif
 	{
 	}
 
 	explicit FFlowPin(const TCHAR* InPinName)
-		: PinName(FName(InPinName))
+		: PinName(InPinName)
+	{
+	}
+
+	explicit FFlowPin(const TCHAR* InPinName, const FText& InPinFriendlyName)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const TCHAR* InPinName, const FString& InPinTooltip)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinToolTip(InPinTooltip)
+#endif
+	{
+	}
+
+	explicit FFlowPin(const TCHAR* InPinName, const FText& InPinFriendlyName, const FString& InPinTooltip)
+		: PinName(InPinName)
+#if WITH_EDITORONLY_DATA
+		, PinFriendlyName(InPinFriendlyName)
+		, PinToolTip(InPinTooltip)
+#endif
 	{
 	}
 
@@ -89,53 +189,6 @@ public:
 	explicit FFlowPin(const int32& InPinName)
 		: PinName(FName(*FString::FromInt(InPinName)))
 	{
-	}
-
-	explicit FFlowPin(const FStringView InPinName, const FText& InPinFriendlyName)
-		: PinName(InPinName)
-		, PinFriendlyName(InPinFriendlyName)
-	{
-	}
-
-	explicit FFlowPin(const FStringView InPinName, const FString& InPinTooltip)
-		: PinName(InPinName)
-		, PinToolTip(InPinTooltip)
-	{
-	}
-
-	explicit FFlowPin(const FStringView InPinName, const FText& InPinFriendlyName, const FString& InPinTooltip)
-		: PinName(InPinName)
-		, PinFriendlyName(InPinFriendlyName)
-		, PinToolTip(InPinTooltip)
-	{
-	}
-
-	explicit FFlowPin(const FName& InPinName, const FText& InPinFriendlyName)
-		: PinName(InPinName)
-		, PinFriendlyName(InPinFriendlyName)
-	{
-	}
-
-	explicit FFlowPin(const FName& InPinName, const FText& InPinFriendlyName, const FString& InPinTooltip)
-		: PinName(InPinName)
-		, PinFriendlyName(InPinFriendlyName)
-		, PinToolTip(InPinTooltip)
-	{
-	}
-
-	explicit FFlowPin(const FName& InPinName, const FText& InPinFriendlyName, const FFlowPinTypeName& InTypeName, UObject* OptionalSubCategoryObject = nullptr)
-		: PinName(InPinName)
-		, PinFriendlyName(InPinFriendlyName)
-	{
-		SetPinTypeName(InTypeName);
-		SetPinSubCategoryObject(OptionalSubCategoryObject);
-	}
-
-	explicit FFlowPin(const FName& InPinName, const FFlowPinTypeName& InTypeName, UObject* OptionalSubCategoryObject = nullptr)
-		: PinName(InPinName)
-	{
-		SetPinTypeName(InTypeName);
-		SetPinSubCategoryObject(OptionalSubCategoryObject);
 	}
 
 	FORCEINLINE bool IsValid() const
@@ -166,10 +219,12 @@ public:
 	bool DeepIsEqual(const FFlowPin& Other) const
 	{
 		// Do a deep pin match (not a simple name-only match), to check if the pins are exactly equal
-		return 
+		return
 			PinName == Other.PinName &&
+#if WITH_EDITORONLY_DATA
 			PinFriendlyName.EqualTo(Other.PinFriendlyName) &&
 			PinToolTip == Other.PinToolTip &&
+#endif
 			ContainerType == Other.ContainerType &&
 			PinTypeName == Other.PinTypeName &&
 			PinSubCategoryObject == Other.PinSubCategoryObject;
@@ -181,12 +236,11 @@ public:
 	}
 
 public:
-
 #if WITH_EDITOR
 	FText BuildHeaderText() const;
 
 	static bool ValidateEnum(const UEnum& EnumType);
-		
+
 	FEdGraphPinType BuildEdGraphPinType() const;
 	void ConfigureFromEdGraphPin(const FEdGraphPinType& EdGraphPinType);
 #endif
@@ -195,7 +249,6 @@ public:
 	const FFlowPinTypeName& GetPinTypeName() const { return PinTypeName; }
 	const FFlowPinType* ResolveFlowPinType() const;
 	void SetPinSubCategoryObject(UObject* Object) { PinSubCategoryObject = Object; }
-	static FFlowPinTypeName GetPinTypeNameForLegacyPinType(EFlowPinType PinType);
 
 	const TWeakObjectPtr<UObject>& GetPinSubCategoryObject() const { return PinSubCategoryObject; }
 
@@ -205,14 +258,12 @@ public:
 	FORCEINLINE bool IsDataPin() const { return !IsExecPin(); }
 	// --
 
-	// 
-	
 	/**
 	 * Metadata keys for properties that bind and auto-generate Data Pins.
      */
 
 	/* SourceForOutputFlowPin
-	 * May be used on a non-FFlowDataPinProperty within a UFlowNode to bind the
+	 * May be used on a native property within a UFlowNode to bind the
 	 * output data pin to use the property as its source.
 	 * 
 	 * If a string value is given, it is interpreted as the Data Pin's name,
@@ -221,7 +272,7 @@ public:
 	static const FName MetadataKey_SourceForOutputFlowPin;
 
 	/* DefaultForInputFlowPin
-	 * May be used on a non-FFlowDataPinProperty within a UFlowNode to bind the
+	 * May be used on a native property within a UFlowNode to bind the
 	 * Input data pin to use the property as its default value.
 	 * 
 	 * If the input pin IS NOT connected to another node, then the bound property
@@ -237,21 +288,20 @@ public:
 
 	/* FlowPinType
 	 * May be used on either a property (within a UFlowNode) or a USTRUCT declaration for
-	 * a FFlowDataPinProperty subclass.
+	 * a FFlowDataPinValue subclass.
 	 * 
 	 * If used on a property, then it indicates that a data pin of the given type should be auto-generated,
 	 * and bound to the property.  May be used in conjunction with SourceForOutputFlowPin or DefaultForInputFlowPin
 	 * (but not both) to determine how the property binding is to be applied (as input default or output supply source)
 	 * 
-	 * If used on a FFlowDataPinProperty struct declaration, then it defines the type of pin
+	 * If used on a FFlowDataPinValue struct declaration, then it defines the type of pin
 	 * that should be auto-generated when the struct is used as a property in a UFlowNode.
 	 * 
-	 * The string value of the metadata should exactly match a value in EFlowPinType. */
+	 * The metadata value names a registered pin type (see FFlowPinTypeNamesStandard). */
 	static const FName MetadataKey_FlowPinType;
 	// --
 
 protected:
-
 	void TrySetStructSubCategoryObjectFromPinType();
 };
 
@@ -262,32 +312,19 @@ struct FLOW_API FFlowPinHandle
 
 	/* Update SFlowPinHandleBase code if this property name would be ever changed. */
 	UPROPERTY()
-	FName PinName;
-
-	FFlowPinHandle()
-		: PinName(NAME_None)
-	{
-	}
+	FName PinName = NAME_None;
 };
 
 USTRUCT(BlueprintType)
 struct FLOW_API FFlowInputPinHandle : public FFlowPinHandle
 {
 	GENERATED_BODY()
-
-	FFlowInputPinHandle()
-	{
-	}
 };
 
 USTRUCT(BlueprintType)
 struct FLOW_API FFlowOutputPinHandle : public FFlowPinHandle
 {
 	GENERATED_BODY()
-
-	FFlowOutputPinHandle()
-	{
-	}
 };
 
 /**
@@ -302,13 +339,9 @@ struct FLOW_API FConnectedPin
 	FGuid NodeGuid;
 
 	UPROPERTY()
-	FName PinName;
+	FName PinName = NAME_None;
 
-	FConnectedPin()
-		: NodeGuid(FGuid())
-		, PinName(NAME_None)
-	{
-	}
+	FConnectedPin() = default;
 
 	FConnectedPin(const FGuid InNodeId, const FName& InPinName)
 		: NodeGuid(InNodeId)
@@ -346,18 +379,39 @@ enum class EFlowPinActivationType : uint8
 #if !UE_BUILD_SHIPPING
 struct FLOW_API FPinRecord
 {
-	double Time;
+	double Time = 0.0f;
 	FString HumanReadableTime;
-	EFlowPinActivationType ActivationType;
+	EFlowPinActivationType ActivationType = EFlowPinActivationType::Default;
 
 	static FString PinActivations;
 	static FString ForcedActivation;
 	static FString PassThroughActivation;
 
-	FPinRecord();
+	FPinRecord() = default;
 	FPinRecord(const double InTime, const EFlowPinActivationType InActivationType);
 
 private:
 	FORCEINLINE static FString DoubleDigit(const int32 Number);
+};
+
+struct FLOW_API FPinRecordBuffer
+{
+	const uint32 RecentPinRecordsCapacity = 64;
+	TCircularBuffer<FPinRecord> RecentPinRecords = TCircularBuffer<FPinRecord>(RecentPinRecordsCapacity);
+	uint32 NextPinRecordIndex = 0;
+	uint32 TotalPinRecords = 0;
+
+public:
+	void Add(const FName& PinName, const FPinRecord& NewRecord);
+	void Add(const FName& PinName, FPinRecord&& NewRecord);
+	TArray<FPinRecord> GetArray() const;
+	FPinRecord& Last();
+	const FPinRecord& Last() const;
+	void RangeCheck(const uint32 Index) const;
+	bool IsValidIndex(const uint32 Index) const;
+	uint32 Capacity() const;
+
+private:
+	static void Log(const FName& PinName, const FPinRecord& Record);
 };
 #endif

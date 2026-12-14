@@ -11,12 +11,17 @@ class FLOWEDITOR_API FFlowToolbarCommands : public TCommands<FFlowToolbarCommand
 public:
 	FFlowToolbarCommands();
 
+	TSharedPtr<FUICommandInfo> AssetDefaults;
 	TSharedPtr<FUICommandInfo> RefreshAsset;
 	TSharedPtr<FUICommandInfo> ValidateAsset;
+	TSharedPtr<FUICommandInfo> AutoFormatGraph;
 
 	TSharedPtr<FUICommandInfo> SearchInAsset;
-	TSharedPtr<FUICommandInfo> EditAssetDefaults;
 
+	TSharedPtr<FUICommandInfo> ContinueFlowExecution;
+	TSharedPtr<FUICommandInfo> StopFlowExecution;
+
+	// Public despite protected base, TCommands::Register calls it through the derived type
 	virtual void RegisterCommands() override;
 };
 
@@ -36,6 +41,9 @@ public:
 	TSharedPtr<FUICommandInfo> AddOutput;
 	TSharedPtr<FUICommandInfo> RemovePin;
 
+	// Organization
+	TSharedPtr<FUICommandInfo> ExtractToSubGraph;
+
 	// Pin Breakpoints
 	TSharedPtr<FUICommandInfo> AddPinBreakpoint;
 	TSharedPtr<FUICommandInfo> RemovePinBreakpoint;
@@ -53,11 +61,13 @@ public:
 	TSharedPtr<FUICommandInfo> DisableNode;
 	TSharedPtr<FUICommandInfo> SetPassThrough;
 	TSharedPtr<FUICommandInfo> ForcePinActivation;
+	TSharedPtr<FUICommandInfo> FastForwardToHere;
 
 	// Jumps
 	TSharedPtr<FUICommandInfo> FocusViewport;
 	TSharedPtr<FUICommandInfo> JumpToNodeDefinition;
 
+	// Public despite protected base, TCommands::Register calls it through the derived type
 	virtual void RegisterCommands() override;
 };
 
@@ -69,8 +79,10 @@ class FLOWEDITOR_API FFlowSpawnNodeCommands : public TCommands<FFlowSpawnNodeCom
 public:
 	FFlowSpawnNodeCommands();
 
+	// Public despite protected base, TCommands::Register calls it through the derived type
 	virtual void RegisterCommands() override;
 
+public:
 	TSharedPtr<const FInputChord> GetChordByClass(const UClass* NodeClass) const;
 	TSharedPtr<FEdGraphSchemaAction> GetActionByChord(const FInputChord& InChord) const;
 

@@ -1,6 +1,6 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "Nodes/Graph/FlowNode_DefineProperties.h"
+
 #include "Types/FlowPinTypesStandard.h"
 #include "Types/FlowDataPinValuesStandard.h"
 
@@ -17,21 +17,6 @@ UFlowNode_DefineProperties::UFlowNode_DefineProperties()
 	OutputPins.Empty();
 
 	AllowedSignalModes = {EFlowSignalMode::Enabled, EFlowSignalMode::Disabled};
-}
-
-void UFlowNode_DefineProperties::PostLoad()
-{
-	Super::PostLoad();
-
-	if (!HasAnyFlags(RF_ArchetypeObject | RF_ClassDefaultObject))
-	{
-		// Migrate the named properties over to the new structs
-
-		for (FFlowNamedDataPinProperty& NamedProperty : NamedProperties)
-		{
-			NamedProperty.FixupDataPinProperty();
-		}
-	}
 }
 
 #if WITH_EDITOR
@@ -54,7 +39,7 @@ void UFlowNode_DefineProperties::PostEditChangeChainProperty(FPropertyChangedCha
 	// The DetailsCustomization for FFlowDataPinValue_Enum isn't being called when using an InstancedStruct
 	// so we need to call OnEnumNameChanged refresh by hand...
 	if (PropertyChainEvent.ChangeType == EPropertyChangeType::ValueSet &&
-		Property->GetFName() == GET_MEMBER_NAME_CHECKED(FFlowDataPinOutputProperty_Enum, EnumName))
+		Property->GetFName() == GET_MEMBER_NAME_CHECKED(FFlowDataPinValue_Enum, EnumName))
 	{
 		for (FFlowNamedDataPinProperty& NamedProperty : NamedProperties)
 		{
@@ -132,5 +117,16 @@ void UFlowNode_DefineProperties::OnPostEditEnsureAllNamedPropertiesPinDirection(
 			}
 		}
 	}
+}
+#endif
+
+#if WITH_EDITOR
+const FFlowAgentDoc& UFlowNode_DefineProperties::GetAgentDoc() const
+{
+	static const FFlowAgentDoc Doc = MakeAgentDoc(
+		/*Guidance*/ TEXT("Use as a source of fixed, hand-authored literal values (numbers, tags, actors, etc.) for downstream data pins, rather than duplicating the same literal on multiple nodes. Format Text and Start build on this same named-property mechanism."),
+		/*Tags*/     { TEXT("graph"), TEXT("datapin"), TEXT("literal") },
+		/*Articles*/ {  });
+	return AgentDoc.HasDoc() ? AgentDoc : Doc;
 }
 #endif

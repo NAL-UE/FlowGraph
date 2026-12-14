@@ -3,6 +3,7 @@
 
 #include "EdGraph/EdGraphNode.h"
 #include "GameplayTagContainer.h"
+#include "StructUtils/InstancedStruct.h"
 #include "UObject/TextProperty.h"
 #include "VisualLogger/VisualLoggerDebugSnapshotInterface.h"
 
@@ -15,6 +16,8 @@
 #include "Types/FlowPinConnectionChange.h"
 #include "FlowNode.generated.h"
 
+struct FFlowNodeSaveData;
+struct FFlowPreloadHelper;
 
 /**
  * A Flow Node is UObject-based node designed to handle entire gameplay feature within single node.
@@ -68,48 +71,37 @@ public:
 #endif
 
 public:
-	// UObject	
+	// UObject
 	virtual void PostLoad() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	// --
 
 #if WITH_EDITOR
-	// UObject	
+	// UObject
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 	// --
 #endif
 
-	/* Inherits Guid after graph node. */
-	UPROPERTY()
-	FGuid NodeGuid;
-
 public:
-	UFUNCTION(BlueprintCallable, Category = "FlowNode")
-	void SetGuid(const FGuid& NewGuid) { NodeGuid = NewGuid; }
-
-	UFUNCTION(BlueprintPure, Category = "FlowNode")
-	const FGuid& GetGuid() const { return NodeGuid; }
-
 	/* Returns a random seed suitable for this flow node,
 	 * by default based on the node Guid,
 	 * but may be overridden in subclasses to supply some other value. */
 	virtual int32 GetRandomSeed() const override { return GetTypeHash(NodeGuid); }
-
-	virtual const UFlowNode* GetParentNode() const override
-	{
-		return UFlowNodeBase::GetFlowNodeSelfOrOwner();
-	}
 
 public:
 	virtual bool CanFinishGraph() const { return K2_CanFinishGraph(); }
 
 protected:
 	UPROPERTY(EditDefaultsOnly, Category = "FlowNode")
-	TArray<EFlowSignalMode> AllowedSignalModes;
+	TArray<EFlowSignalMode> AllowedSignalModes = {EFlowSignalMode::Enabled, EFlowSignalMode::Disabled, EFlowSignalMode::PassThrough};
 
 	/* If enabled, signal will pass through node without calling ExecuteInput().
 	 * Designed to handle patching already released games. */
 	UPROPERTY()
-	EFlowSignalMode SignalMode;
+	EFlowSignalMode SignalMode = EFlowSignalMode::Enabled;
+
+public:
+	EFlowSignalMode GetSignalMode() const { return SignalMode; }
 
 //////////////////////////////////////////////////////////////////////////
 // All created pins (default, class-specific and added by user)
@@ -121,11 +113,11 @@ public:
 protected:
 	/* Class-specific and user-added inputs. */
 	UPROPERTY(EditDefaultsOnly, Category = "FlowNode")
-	TArray<FFlowPin> InputPins;
+	TArray<FFlowPin> InputPins = {DefaultInputPin};
 
 	/* Class-specific and user-added outputs. */
 	UPROPERTY(EditDefaultsOnly, Category = "FlowNode")
-	TArray<FFlowPin> OutputPins;
+	TArray<FFlowPin> OutputPins = {DefaultOutputPin};
 
 	void AddInputPins(const TArray<FFlowPin>& Pins);
 	void AddOutputPins(const TArray<FFlowPin>& Pins);
@@ -145,7 +137,10 @@ protected:
 	uint8 CountNumberedOutputs() const;
 
 public:
+	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	const TArray<FFlowPin>& GetInputPins() const { return InputPins; }
+
+	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	const TArray<FFlowPin>& GetOutputPins() const { return OutputPins; }
 
 	UFUNCTION(BlueprintPure, Category = "FlowNode")
@@ -166,12 +161,14 @@ public:
 
 	void RemoveUserInput(const FName& PinName);
 	void RemoveUserOutput(const FName& PinName);
+
+	virtual void GetCatalogPins(TArray<FFlowPin>& OutInputPins, TArray<FFlowPin>& OutOutputPins) const override;
 #endif
 
 protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "FlowNode", meta = (DisplayName = "Can Finish Graph"))
 	bool K2_CanFinishGraph() const;
-	
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "FlowNode", meta = (DisplayName = "Can User Add Input"))
 	bool K2_CanUserAddInput() const;
 
@@ -238,7 +235,7 @@ protected:
 
 	/* Helper templates for Find*PinConnection* functions */
 	template <bool bExecIsCached>
-	bool FindFirstPinConnection(const FFlowPin& FlowPin, const TArray<FFlowPin>& FlowPinArray, FConnectedPin& FirstConnectedPin) const;		
+	bool FindFirstPinConnection(const FFlowPin& FlowPin, const TArray<FFlowPin>& FlowPinArray, FConnectedPin& FirstConnectedPin) const;
 	template <bool bExecIsCached>
 	bool FindPinConnections(const FFlowPin& FlowPin, const TArray<FFlowPin>& FlowPinArray, TArray<FConnectedPin>* ConnectedPins) const;
 
@@ -272,7 +269,7 @@ public:
 	TMap<FName, FFlowPinPropertySource> MapDataPinNameToPropertySource;
 
 #if WITH_EDITORONLY_DATA
-protected:	
+protected:
 	UPROPERTY(VisibleDefaultsOnly, AdvancedDisplay, Category = "FlowNode", meta = (GetByRef))
 	TArray<FFlowPin> AutoInputDataPins;
 
@@ -287,11 +284,11 @@ public:
 
 	// IFlowDataPinValueSupplierInterface
 public:
-	virtual FFlowDataPinResult TrySupplyDataPin(FName PinName) const override;
+	virtual FFlowDataPinResult TrySupplyDataPin(const FName PinName) const override;
 
 protected:
 	/* Helper for TryGetFlowDataPinSupplierDatasForPinName(). */
-	void TryAddSupplierDataToArray(FFlowPinValueSupplierData& InOutSupplierData, TFlowPinValueSupplierDataArray& InOutPinValueSupplierDatas) const;
+	static void TryAddSupplierDataToArray(const FFlowPinValueSupplierData& InOutSupplierData, TFlowPinValueSupplierDataArray& InOutPinValueSupplierDatas);
 
 public:
 	/* Advanced helper for TrySupplyDataPin, which can be overridden in subclasses to provide additional or replacement object(s)
@@ -307,17 +304,9 @@ public:
 
 	bool TryGetFlowDataPinSupplierDatasForPinName(const FName& PinName, TFlowPinValueSupplierDataArray& InOutPinValueSupplierDatas) const;
 
-	// #FlowDataPinLegacy
-public:
-	void FixupDataPinTypes();
-
-protected:
-	static void FixupDataPinTypesForArray(TArray<FFlowPin>& MutableDataPinArray);
-	static void FixupDataPinTypesForPin(FFlowPin& MutableDataPin);
-	// --
 
 //////////////////////////////////////////////////////////////////////////
-// Debugger
+// Data validation
 
 protected:
 	static FString MissingIdentityTag;
@@ -326,7 +315,6 @@ protected:
 	static FString NoActorsFound;
 
 #if WITH_EDITOR
-
 protected:
 	virtual EDataValidationResult ValidateNode() override;
 	void ValidateFlowPinArrayIsUnique(const TArray<FFlowPin>& FlowPins, TSet<FName>& InOutUniquePinNames, EDataValidationResult& InOutResult);
@@ -335,27 +323,63 @@ protected:
 //////////////////////////////////////////////////////////////////////////
 // Executing node instance
 
+protected:
+#if !UE_BUILD_SHIPPING
+	TMap<FName, FPinRecordBuffer> InputRecords;
+	TMap<FName, FPinRecordBuffer> OutputRecords;
+#endif
+	
+	/* True, if this node or any of its AddOns has a custom property marked as UPROPERTY(Replicated). */
+	bool bHasReplicatedProperties = false;
+
+	virtual bool ShouldReplicateProperties() const { return true; }
+
 public:
-	bool bPreloaded;
+	// IFlowCoreExecutableInterface
+	virtual void InitializeInstance() override;
+	virtual void DeinitializeInstance() override;
+
+	virtual void OnActivate() override;
+	virtual void Cleanup() override;
+	virtual void ExecuteInput(const FName& PinName) override;
+	// --
+
+	/* Reports the route broken, if the node finishes without triggering OutputPinName. */
+	void TriggerFastForwardInput(const FName& PinName, const FName& OutputPinName);
 
 protected:
-	UPROPERTY(SaveGame)
-	EFlowNodeState ActivationState;
+	/* Called instead of ExecuteInput while the game is fast forwarded along a route to the node chosen by user. */
+	virtual void FastForwardInput(const FName& PinName, const FName& OutputPinName);
+
+	/* True until the node triggers the output expected from the fast forwarded input. */
+	bool IsFastForwardOutputPending(const FName& OutputPinName) const { return PendingFastForwardOutputPinName == OutputPinName; }
 
 public:
+	/* Returns false if the signal received by InputPinName can't leave the node by OutputPinName.
+	 * InputPinName is None for the active node starting the route. */
+	virtual bool CanFastForward(const FName& InputPinName, const FName& OutputPinName) const { return true; }
+
+private:
+	/* Output expected from the fast forwarded input, until the node triggers it. */
+	FName PendingFastForwardOutputPinName = NAME_None;
+
+	UPROPERTY(SaveGame, ReplicatedUsing = OnRep_ActivationState)
+	EFlowNodeState ActivationState = EFlowNodeState::NeverActivated;
+
+public:
+	void SetActivationState(const EFlowNodeState NewActivationState);
+
+	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	EFlowNodeState GetActivationState() const { return ActivationState; }
+
+	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	bool HasFinished() const { return EFlowNodeState_Classifiers::IsFinishedState(ActivationState); }
 
-#if !UE_BUILD_SHIPPING
-
 protected:
-	TMap<FName, TArray<FPinRecord>> InputRecords;
-	TMap<FName, TArray<FPinRecord>> OutputRecords;
-#endif
-
-public:
-	void TriggerPreload();
-	void TriggerFlush();
+	/* Called on clients after ActivationState replicated from the server changed. */
+	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
+	void OnRep_ActivationState(const EFlowNodeState PreviousActivationState);
+	virtual void OnRep_ActivationState_Implementation(const EFlowNodeState PreviousActivationState) {}
 
 protected:
 	/* Trigger execution of input pin. */
@@ -373,9 +397,41 @@ private:
 	void ResetRecords();
 
 //////////////////////////////////////////////////////////////////////////
+// Preload Content (subclasses must implement IFlowPreloadableInterface to use this code)
+
+public:
+	/* Called by FFlowPreloadHelper at policy-determined lifecycle points, and directly by callers for ManualOnly timing. */
+	void TriggerPreload();
+	void TriggerFlush();
+
+	/* Returns true if this node's content is currently preloaded. */
+	bool IsContentPreloaded() const;
+
+	/* Called when async preloading finishes (i.e. PreloadContent returned PreloadInProgress). Updates helper state and fires "Preloaded" output.
+	 * Async C++ nodes call this from their completion delegate; async Blueprint nodes call it on self.
+	 * Safe to call from within PreloadContent() (e.g. if FStreamableManager fires synchronously).
+	 * Must be called on the game thread. No-op if called after TriggerFlush (cancellation guard). */
+	UFUNCTION(BlueprintCallable, Category = "Preload Content")
+	void NotifyPreloadComplete();
+
+protected:
+	/* Instanced preload helper allocated at InitializeInstance for nodes implementing IFlowPreloadableInterface.
+	 * Remains uninitialized (invalid) for non-preloadable nodes. */
+	UPROPERTY(Transient)
+	TInstancedStruct<FFlowPreloadHelper> PreloadHelper;
+
+	bool TryInitializePreloadHelper();
+	void DeinitializePreloadHelper();
+
+	/* Forwards PinName to the PreloadHelper if one exists. Returns true if the helper consumed the pin. */
+	bool DispatchExecuteInputToPreloadHelper(const FName& PinName);
+
+//////////////////////////////////////////////////////////////////////////
 // SaveGame support
 
 public:
+	virtual bool ShouldSave_Implementation() override;
+	
 	UFUNCTION(BlueprintCallable, Category = "FlowNode")
 	void SaveInstance(FFlowNodeSaveData& NodeRecord);
 
@@ -384,17 +440,11 @@ public:
 
 protected:
 	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
-	void OnSave();
-
-	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
 	void OnLoad();
 
 	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
 	void OnPassThrough();
 
-	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
-	bool ShouldSave();
-	
 //////////////////////////////////////////////////////////////////////////
 // Utils
 
@@ -403,7 +453,10 @@ public:
 	UFlowNode* GetInspectedInstance() const;
 
 	TMap<uint8, FPinRecord> GetWireRecords() const;
-	TArray<FPinRecord> GetPinRecords(const FName& PinName, const EEdGraphPinDirection PinDirection) const;
+#endif
+
+#if !UE_BUILD_SHIPPING
+	TArray<FPinRecord> GetPinRecords(const FName& PinName, const EEdGraphPinDirection PinDirection, int32& OutTotalPinRecords) const;
 #endif
 
 	/* Information displayed while node is working - displayed over node as NodeInfoPopup. */

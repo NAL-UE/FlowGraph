@@ -1,38 +1,41 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "FlowEditorModule.h"
-#include "FlowEditorStyle.h"
 
 #include "Asset/FlowAssetEditor.h"
 #include "Asset/FlowAssetIndexer.h"
+#include "FlowEditorStyle.h"
 #include "Graph/FlowGraphConnectionDrawingPolicy.h"
 #include "Graph/FlowGraphPinFactory.h"
 #include "Graph/FlowGraphSettings.h"
-#include "Utils/SLevelEditorFlow.h"
 #include "MovieScene/FlowTrackEditor.h"
 #include "Nodes/AssetTypeActions_FlowNodeBlueprint.h"
 #include "Nodes/AssetTypeActions_FlowNodeAddOnBlueprint.h"
 #include "Pins/SFlowInputPinHandle.h"
 #include "Pins/SFlowOutputPinHandle.h"
+#include "Utils/SLevelEditorFlow.h"
 
-#include "FlowModule.h"
-
-#include "DetailCustomizations/FlowAssetDetails.h"
-#include "DetailCustomizations/FlowNode_Details.h"
-#include "DetailCustomizations/FlowNode_ComponentObserverDetails.h"
-#include "DetailCustomizations/FlowNode_CustomInputDetails.h"
-#include "DetailCustomizations/FlowNode_CustomOutputDetails.h"
-#include "DetailCustomizations/FlowNode_PlayLevelSequenceDetails.h"
-#include "DetailCustomizations/FlowNode_SubGraphDetails.h"
-#include "DetailCustomizations/FlowNodeAddOn_Details.h"
-#include "DetailCustomizations/FlowActorOwnerComponentRefCustomization.h"
-#include "DetailCustomizations/FlowPinCustomization.h"
-#include "DetailCustomizations/FlowNamedDataPinPropertyCustomization.h"
-#include "DetailCustomizations/FlowAssetParamsPtrCustomization.h"
-#include "DetailCustomizations/FlowDataPinValueOwnerCustomizations.h"
-#include "DetailCustomizations/FlowDataPinValueStandardCustomizations.h"
+#include "Details/Actor/FlowActorDetails.h"
+#include "Details/Actor/FlowActorOwnerComponentRefCustomization.h"
+#include "Details/Actor/FlowComponentDetails.h"
+#include "Details/Actor/FlowIdentityCustomization.h"
+#include "Details/AddOns/FlowNodeAddOn_Details.h"
+#include "Details/Asset/FlowAssetDetails.h"
+#include "Details/Asset/FlowAssetParamsPtrCustomization.h"
+#include "Details/Nodes/FlowNode_Details.h"
+#include "Details/Nodes/FlowNode_ComponentObserverDetails.h"
+#include "Details/Nodes/FlowNode_CustomInputDetails.h"
+#include "Details/Nodes/FlowNode_CustomOutputDetails.h"
+#include "Details/Nodes/FlowNode_PlayLevelSequenceDetails.h"
+#include "Details/Nodes/FlowNode_SubGraphDetails.h"
+#include "Details/Pins/FlowDataPinValueInstancedStructCustomization.h"
+#include "Details/Pins/FlowDataPinValueOwnerCustomizations.h"
+#include "Details/Pins/FlowDataPinValueStandardCustomizations.h"
+#include "Details/Pins/FlowNamedDataPinPropertyCustomization.h"
+#include "Details/Pins/FlowPinCustomization.h"
 
 #include "FlowAsset.h"
+#include "FlowComponent.h"
+#include "FlowModule.h"
 #include "AddOns/FlowNodeAddOn.h"
 #include "Asset/FlowAssetParamsTypes.h"
 #include "Find/FindInFlow.h"
@@ -42,16 +45,17 @@
 #include "Nodes/Graph/FlowNode_CustomOutput.h"
 #include "Nodes/Graph/FlowNode_SubGraph.h"
 #include "Types/FlowNamedDataPinProperty.h"
+#include "Types/FlowIdentity.h"
 
 #include "AssetToolsModule.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "EdGraphUtilities.h"
 #include "IAssetSearchModule.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "ISequencerChannelInterface.h" // ignore Rider's false "unused include" warning
 #include "ISequencerModule.h"
-#include "LevelEditor.h"
-#include "Modules/ModuleManager.h"
+#include "ToolMenus.h"
 
 static FName AssetSearchModuleName = TEXT("AssetSearch");
 
@@ -62,11 +66,9 @@ FAssetCategoryPath FFlowAssetCategoryPaths::Flow(LOCTEXT("Flow", "Flow"));
 
 void FFlowEditorModule::StartupModule()
 {
+	// register style
 	FFlowEditorStyle::Initialize();
-
 	TrySetFlowNodeDisplayStyleDefaults();
-
-	RegisterAssets();
 
 	// register visual utilities
 	FEdGraphUtilities::RegisterVisualPinConnectionFactory(MakeShareable(new FFlowGraphConnectionDrawingPolicyFactory));
@@ -74,63 +76,69 @@ void FFlowEditorModule::StartupModule()
 	FEdGraphUtilities::RegisterVisualPinFactory(MakeShareable(new FFlowInputPinHandleFactory()));
 	FEdGraphUtilities::RegisterVisualPinFactory(MakeShareable(new FFlowOutputPinHandleFactory()));
 
+	// register asset actions
+	RegisterAssets();
+
+	// register type customizations
+	RegisterDetailCustomizations();
+
+	// register actor customization
+	ActorDetails = MakeShared<FFlowActorDetails>();
+	ActorDetails->Register();
+
 	// add Flow Toolbar
 	if (GetDefault<UFlowGraphSettings>()->bShowAssetToolbarAboveLevelEditor)
 	{
-		if (FLevelEditorModule* LevelEditorModule = FModuleManager::GetModulePtr<FLevelEditorModule>(TEXT("LevelEditor")))
+		UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateLambda([this]()
 		{
-			const TSharedPtr<FExtender> MenuExtender = MakeShareable(new FExtender());
-			MenuExtender->AddToolBarExtension("Play", EExtensionHook::After, nullptr, FToolBarExtensionDelegate::CreateRaw(this, &FFlowEditorModule::CreateFlowToolbar));
-			LevelEditorModule->GetToolBarExtensibilityManager()->AddExtender(MenuExtender);
-		}
+			UToolMenu* ToolbarMenu = UToolMenus::Get()->ExtendMenu("LevelEditor.LevelEditorToolBar.User");
+			FToolMenuSection& Section = ToolbarMenu->FindOrAddSection("FlowEditor");
+			Section.AddEntry(FToolMenuEntry::InitWidget("FlowAssetWidget", SNew(SLevelEditorFlow), FText::GetEmpty()));
+		}));
 	}
 
 	// register Flow sequence track
 	ISequencerModule& SequencerModule = FModuleManager::Get().LoadModuleChecked<ISequencerModule>("Sequencer");
 	FlowTrackCreateEditorHandle = SequencerModule.RegisterTrackEditor(FOnCreateTrackEditor::CreateStatic(&FFlowTrackEditor::CreateTrackEditor));
 
-	RegisterDetailCustomizations();
-
 	// register asset indexers
 	if (FModuleManager::Get().IsModuleLoaded(AssetSearchModuleName))
 	{
 		RegisterAssetIndexers();
 	}
-	ModulesChangedHandle = FModuleManager::Get().OnModulesChanged().AddRaw(this, &FFlowEditorModule::ModulesChangesCallback);
-}
+	ModulesChangedHandle = FModuleManager::Get().OnModulesChanged().AddStatic(&FFlowEditorModule::ModulesChangesCallback);
 
-void FFlowEditorModule::RegisterForAssetChanges()
-{
-	if (!bIsRegisteredForAssetChanges)
-	{
-		// Register asset change detection for search cache invalidation
-		FAssetRegistryModule& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
-		AssetRegistry.Get().OnAssetUpdated().AddRaw(this, &FFlowEditorModule::OnAssetUpdated);
-		AssetRegistry.Get().OnAssetRenamed().AddRaw(this, &FFlowEditorModule::OnAssetRenamed);
-		AssetRegistry.Get().OnAssetRemoved().AddRaw(this, &FFlowEditorModule::OnAssetUpdated);
-
-		bIsRegisteredForAssetChanges = true;
-	}
+	// register "node jumps" used by validation and message logs
+	FFlowGraphToken::OnJumpToNodeRequested.BindStatic(&FFlowEditorModule::JumpToNodeFromLogToken);
 }
 
 void FFlowEditorModule::ShutdownModule()
 {
+	FFlowGraphToken::OnJumpToNodeRequested.Unbind();
+
 	FFlowEditorStyle::Shutdown();
 
+	// unregister asset actions
+	UnregisterAssets();
+
+	// unregister type customizations
 	UnregisterDetailCustomizations();
 
-	UnregisterAssets();
+	// unregister actor customization
+	ActorDetails.Reset();
 
 	// unregister track editors
 	ISequencerModule& SequencerModule = FModuleManager::Get().LoadModuleChecked<ISequencerModule>("Sequencer");
 	SequencerModule.UnRegisterTrackEditor(FlowTrackCreateEditorHandle);
 
+	// unregister asset indexers
 	FModuleManager::Get().OnModulesChanged().Remove(ModulesChangedHandle);
 
+	// Unregister asset change detection
 	if (bIsRegisteredForAssetChanges && FModuleManager::Get().IsModuleLoaded("AssetRegistry"))
 	{
 		// Unregister asset change detection
-		FAssetRegistryModule& AssetRegistry = FModuleManager::Get().GetModuleChecked<FAssetRegistryModule>("AssetRegistry");
+		const FAssetRegistryModule& AssetRegistry = FModuleManager::Get().GetModuleChecked<FAssetRegistryModule>("AssetRegistry");
 
 		AssetRegistry.Get().OnAssetUpdated().RemoveAll(this);
 		AssetRegistry.Get().OnAssetRenamed().RemoveAll(this);
@@ -140,7 +148,20 @@ void FFlowEditorModule::ShutdownModule()
 	}
 }
 
-void FFlowEditorModule::TrySetFlowNodeDisplayStyleDefaults() const
+void FFlowEditorModule::RegisterForAssetChanges()
+{
+	if (!bIsRegisteredForAssetChanges)
+	{
+		// Register asset change detection for search cache invalidation
+		const FAssetRegistryModule& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
+		AssetUpdatedHandle = AssetRegistry.Get().OnAssetUpdated().AddStatic(&FFlowEditorModule::OnAssetUpdated);
+		AssetRenamedHandle = AssetRegistry.Get().OnAssetRenamed().AddStatic(&FFlowEditorModule::OnAssetRenamed);
+		AssetRemovedHandle = AssetRegistry.Get().OnAssetRemoved().AddStatic(&FFlowEditorModule::OnAssetUpdated);
+		bIsRegisteredForAssetChanges = true;
+	}
+}
+
+void FFlowEditorModule::TrySetFlowNodeDisplayStyleDefaults()
 {
 	// Force the Flow module to be loaded before we try to access the Settings
 	FModuleManager::LoadModuleChecked<FFlowModule>("Flow");
@@ -214,28 +235,6 @@ void FFlowEditorModule::UnregisterAssets()
 	RegisteredAssetActions.Empty();
 }
 
-void FFlowEditorModule::RegisterCustomClassLayout(const TSubclassOf<UObject> Class, const FOnGetDetailCustomizationInstance DetailLayout)
-{
-	if (Class)
-	{
-		FPropertyEditorModule& PropertyModule = FModuleManager::GetModuleChecked<FPropertyEditorModule>("PropertyEditor");
-		PropertyModule.RegisterCustomClassLayout(Class->GetFName(), DetailLayout);
-
-		CustomClassLayouts.Add(Class->GetFName());
-	}
-}
-
-void FFlowEditorModule::RegisterCustomStructLayout(const UScriptStruct& Struct, const FOnGetPropertyTypeCustomizationInstance DetailLayout)
-{
-	if (FModuleManager::Get().IsModuleLoaded("PropertyEditor"))
-	{
-		FPropertyEditorModule& PropertyModule = FModuleManager::GetModuleChecked<FPropertyEditorModule>("PropertyEditor");
-		PropertyModule.RegisterCustomPropertyTypeLayout(Struct.GetFName(), DetailLayout);
-
-		CustomStructLayouts.Add(Struct.GetFName());
-	}
-}
-
 void FFlowEditorModule::RegisterDetailCustomizations()
 {
 	// register detail customizations
@@ -245,42 +244,51 @@ void FFlowEditorModule::RegisterDetailCustomizations()
 
 		RegisterCustomClassLayout(UFlowAsset::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowAssetDetails::MakeInstance));
 		RegisterCustomClassLayout(UFlowAssetParams::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowAssetParamsCustomization::MakeInstance));
+		RegisterCustomClassLayout(UFlowComponent::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowComponentDetails::MakeInstance));
 		RegisterCustomClassLayout(UFlowExecutableActorComponent::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowExecutableActorComponentCustomization::MakeInstance));
-		RegisterCustomClassLayout(UFlowNodeBase::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNodeBaseCustomization::MakeInstance));
 		RegisterCustomClassLayout(UFlowNode::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNode_Details::MakeInstance));
 		RegisterCustomClassLayout(UFlowNodeAddOn::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNodeAddOn_Details::MakeInstance));
+		RegisterCustomClassLayout(UFlowNodeBase::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNodeBaseCustomization::MakeInstance));
 		RegisterCustomClassLayout(UFlowNode_ComponentObserver::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNode_ComponentObserverDetails::MakeInstance));
 		RegisterCustomClassLayout(UFlowNode_CustomInput::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNode_CustomInputDetails::MakeInstance));
 		RegisterCustomClassLayout(UFlowNode_CustomOutput::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNode_CustomOutputDetails::MakeInstance));
 		RegisterCustomClassLayout(UFlowNode_PlayLevelSequence::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNode_PlayLevelSequenceDetails::MakeInstance));
-	    RegisterCustomClassLayout(UFlowNode_SubGraph::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNode_SubGraphDetails::MakeInstance));
+		RegisterCustomClassLayout(UFlowNode_SubGraph::StaticClass(), FOnGetDetailCustomizationInstance::CreateStatic(&FFlowNode_SubGraphDetails::MakeInstance));
+
 		RegisterCustomStructLayout(*FFlowActorOwnerComponentRef::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowActorOwnerComponentRefCustomization::MakeInstance));
-		RegisterCustomStructLayout(*FFlowPin::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowPinCustomization::MakeInstance));
-		RegisterCustomStructLayout(*FFlowNamedDataPinProperty::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowNamedDataPinPropertyCustomization::MakeInstance));
 		RegisterCustomStructLayout(*FFlowAssetParamsPtr::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowAssetParamsPtrCustomization::MakeInstance));
 		RegisterCustomStructLayout(*FFlowDataPinValue_Bool::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Bool::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Int::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Int::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Int64::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Int64::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Float::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Float::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Class::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Class::MakeInstance));
 		RegisterCustomStructLayout(*FFlowDataPinValue_Double::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Double::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Name::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Name::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_String::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_String::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Text::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Text::MakeInstance));
 		RegisterCustomStructLayout(*FFlowDataPinValue_Enum::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Enum::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Vector::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Vector::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Rotator::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Rotator::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Transform::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Transform::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Float::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Float::MakeInstance));
 		RegisterCustomStructLayout(*FFlowDataPinValue_GameplayTag::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_GameplayTag::MakeInstance));
 		RegisterCustomStructLayout(*FFlowDataPinValue_GameplayTagContainer::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_GameplayTagContainer::MakeInstance));
 		RegisterCustomStructLayout(*FFlowDataPinValue_InstancedStruct::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_InstancedStruct::MakeInstance));
-		RegisterCustomStructLayout(*FFlowDataPinValue_Class::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Class::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Int::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Int::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Int64::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Int64::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Name::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Name::MakeInstance));
 		RegisterCustomStructLayout(*FFlowDataPinValue_Object::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Object::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Rotator::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Rotator::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_String::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_String::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Text::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Text::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Transform::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Transform::MakeInstance));
+		RegisterCustomStructLayout(*FFlowDataPinValue_Vector::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueCustomization_Vector::MakeInstance));
+		RegisterCustomStructLayout(*FFlowIdentity::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowIdentityCustomization::MakeInstance));
+		RegisterCustomStructLayout(*FFlowNamedDataPinProperty::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowNamedDataPinPropertyCustomization::MakeInstance));
+		RegisterCustomStructLayout(*FFlowPin::StaticStruct(), FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowPinCustomization::MakeInstance));
+
+		// FInstancedStruct layout belongs to StructUtilsEditor, the identifier narrows this one to Flow Data Pin Values
+		FlowDataPinValueInstancedStructIdentifier = MakeShared<FFlowDataPinValueInstancedStructIdentifier>();
+		PropertyModule.RegisterCustomPropertyTypeLayout(FInstancedStruct::StaticStruct()->GetFName(),
+		                                                FOnGetPropertyTypeCustomizationInstance::CreateStatic(&FFlowDataPinValueInstancedStructCustomization::MakeInstance),
+		                                                FlowDataPinValueInstancedStructIdentifier);
 
 		PropertyModule.NotifyCustomizationModuleChanged();
 	}
 }
 
-void FFlowEditorModule::UnregisterDetailCustomizations()
+void FFlowEditorModule::UnregisterDetailCustomizations() const
 {
 	// unregister details customizations
 	if (FModuleManager::Get().IsModuleLoaded("PropertyEditor"))
@@ -303,11 +311,39 @@ void FFlowEditorModule::UnregisterDetailCustomizations()
 			}
 		}
 
+		// Unregistering with a null identifier would remove the StructUtilsEditor layout instead
+		if (FlowDataPinValueInstancedStructIdentifier.IsValid())
+		{
+			PropertyModule.UnregisterCustomPropertyTypeLayout(FInstancedStruct::StaticStruct()->GetFName(), FlowDataPinValueInstancedStructIdentifier);
+		}
+
 		PropertyModule.NotifyCustomizationModuleChanged();
 	}
 }
 
-void FFlowEditorModule::ModulesChangesCallback(const FName ModuleName, const EModuleChangeReason ReasonForChange) const
+void FFlowEditorModule::RegisterCustomClassLayout(const TSubclassOf<UObject> Class, const FOnGetDetailCustomizationInstance DetailLayout)
+{
+	if (Class)
+	{
+		FPropertyEditorModule& PropertyModule = FModuleManager::GetModuleChecked<FPropertyEditorModule>("PropertyEditor");
+		PropertyModule.RegisterCustomClassLayout(Class->GetFName(), DetailLayout);
+
+		CustomClassLayouts.Add(Class->GetFName());
+	}
+}
+
+void FFlowEditorModule::RegisterCustomStructLayout(const UScriptStruct& Struct, const FOnGetPropertyTypeCustomizationInstance DetailLayout)
+{
+	if (FModuleManager::Get().IsModuleLoaded("PropertyEditor"))
+	{
+		FPropertyEditorModule& PropertyModule = FModuleManager::GetModuleChecked<FPropertyEditorModule>("PropertyEditor");
+		PropertyModule.RegisterCustomPropertyTypeLayout(Struct.GetFName(), DetailLayout);
+
+		CustomStructLayouts.Add(Struct.GetFName());
+	}
+}
+
+void FFlowEditorModule::ModulesChangesCallback(const FName ModuleName, const EModuleChangeReason ReasonForChange)
 {
 	if (ReasonForChange == EModuleChangeReason::ModuleLoaded && ModuleName == AssetSearchModuleName)
 	{
@@ -315,18 +351,29 @@ void FFlowEditorModule::ModulesChangesCallback(const FName ModuleName, const EMo
 	}
 }
 
-void FFlowEditorModule::RegisterAssetIndexers() const
+void FFlowEditorModule::RegisterAssetIndexers()
 {
 	IAssetSearchModule::Get().RegisterAssetIndexer(UFlowAsset::StaticClass(), MakeUnique<FFlowAssetIndexer>());
 }
 
-void FFlowEditorModule::CreateFlowToolbar(FToolBarBuilder& ToolbarBuilder) const
+void FFlowEditorModule::JumpToNodeFromLogToken(UObject* Asset, const UEdGraphNode* Node, const UEdGraphPin* Pin)
 {
-	ToolbarBuilder.BeginSection("Flow");
+	UAssetEditorSubsystem* AssetEditorSubsystem = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+	AssetEditorSubsystem->OpenEditorForAsset(Asset);
+
+	if (const IAssetEditorInstance* AssetEditor = AssetEditorSubsystem->FindEditorForAsset(Asset, true))
 	{
-		ToolbarBuilder.AddWidget(SNew(SLevelEditorFlow));
+		const FFlowAssetEditor* FlowAssetEditor = static_cast<const FFlowAssetEditor*>(AssetEditor);
+
+		if (Pin && !Pin->IsPendingKill())
+		{
+			FlowAssetEditor->JumpToPin(Pin);
+		}
+		else if (Node)
+		{
+			FlowAssetEditor->JumpToNode(Node);
+		}
 	}
-	ToolbarBuilder.EndSection();
 }
 
 TSharedRef<FFlowAssetEditor> FFlowEditorModule::CreateFlowAssetEditor(const EToolkitMode::Type Mode, const TSharedPtr<IToolkitHost>& InitToolkitHost, UFlowAsset* FlowAsset)

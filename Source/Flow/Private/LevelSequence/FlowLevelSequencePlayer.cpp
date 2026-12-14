@@ -1,6 +1,6 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "LevelSequence/FlowLevelSequencePlayer.h"
+
 #include "LevelSequence/FlowLevelSequenceActor.h"
 #include "Nodes/FlowNode.h"
 
@@ -9,21 +9,16 @@
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FlowLevelSequencePlayer)
 
-UFlowLevelSequencePlayer::UFlowLevelSequencePlayer(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer)
-	, FlowEventReceiver(nullptr)
-{
-}
-
 UFlowLevelSequencePlayer* UFlowLevelSequencePlayer::CreateFlowLevelSequencePlayer(
 	const UObject* WorldContextObject,
 	ULevelSequence* LevelSequence,
-	FMovieSceneSequencePlaybackSettings Settings,
-	FLevelSequenceCameraSettings CameraSettings,
-	AActor* TransformOriginActor,
+	const FMovieSceneSequencePlaybackSettings& Settings,
+	const FLevelSequenceCameraSettings InCameraSettings,
+	const AActor* TransformOriginActor,
 	const bool bReplicates,
 	const bool bAlwaysRelevant,
-	ALevelSequenceActor*& OutActor
+	TObjectPtr<AFlowLevelSequenceActor>& OutActor,
+	TSubclassOf<AFlowLevelSequenceActor> ActorClass
 )
 {
 	if (LevelSequence == nullptr)
@@ -31,8 +26,13 @@ UFlowLevelSequencePlayer* UFlowLevelSequencePlayer::CreateFlowLevelSequencePlaye
 		return nullptr;
 	}
 
-	UWorld* World = GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull);
-	if (World == nullptr || World->bIsTearingDown)
+	if (ActorClass == nullptr)
+	{
+		ActorClass = AFlowLevelSequenceActor::StaticClass();
+	}
+
+	UWorld* ContextWorld = GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::LogAndReturnNull);
+	if (ContextWorld == nullptr || ContextWorld->bIsTearingDown)
 	{
 		return nullptr;
 	}
@@ -53,18 +53,23 @@ UFlowLevelSequencePlayer* UFlowLevelSequencePlayer::CreateFlowLevelSequencePlaye
 	// Create Sequence Actor
 	// We use deferred spawn, so we can set all actor properties prior to its initialization.
 	// This also helpful in case of multiplayer, since all actor settings are replicated with the spawned actor. No need to call replication just after spawn.
-	AFlowLevelSequenceActor* Actor = World->SpawnActorDeferred<AFlowLevelSequenceActor>(AFlowLevelSequenceActor::StaticClass(), SpawnTransform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-	Actor->SetPlaybackSettings(Settings);
-	Actor->CameraSettings = CameraSettings;
-
-	// apply Transform Origin to spawned actor
-	if (TransformOriginActor)
+	AFlowLevelSequenceActor* Actor = ContextWorld->SpawnActorDeferred<AFlowLevelSequenceActor>(ActorClass, SpawnTransform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!::IsValid(Actor))
 	{
-		if (UDefaultLevelSequenceInstanceData* InstanceData = Cast<UDefaultLevelSequenceInstanceData>(Actor->DefaultInstanceData))
-		{
-			Actor->bOverrideInstanceData = true;
-			InstanceData->TransformOriginActor = TransformOriginActor;
-		}
+		return nullptr;
+	}
+
+	Actor->SetPlaybackSettings(Settings);
+	Actor->CameraSettings = InCameraSettings;
+
+	// InstanceData is not set to replicate to the clients, 
+	// so the clients will still play the level sequence using the world origin as the sequence origin.
+	// Instead of replicating the data, just assume the spawn transform of the level sequence actor is the sequence origin.
+	// The level sequence actor was either spawned at the world origin or at the transform of TransformOriginActor.
+	if (UDefaultLevelSequenceInstanceData* InstanceData = Cast<UDefaultLevelSequenceInstanceData>(Actor->DefaultInstanceData))
+	{
+		Actor->bOverrideInstanceData = true;
+		InstanceData->TransformOriginActor = Actor;
 	}
 
 	// support networking

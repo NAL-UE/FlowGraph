@@ -1,13 +1,9 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "Nodes/Route/FlowNode_LogicalOR.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FlowNode_LogicalOR)
 
 UFlowNode_LogicalOR::UFlowNode_LogicalOR()
-	: bEnabled(true)
-	, ExecutionLimit(1)
-	, ExecutionCount(0)
 {
 #if WITH_EDITOR
 	Category = TEXT("Route|Logic");
@@ -53,12 +49,36 @@ void UFlowNode_LogicalOR::ExecuteInput(const FName& PinName)
 	}
 }
 
-void UFlowNode_LogicalOR::Cleanup()
+bool UFlowNode_LogicalOR::CanFastForward(const FName& InputPinName, const FName& OutputPinName) const
 {
-	ResetCounter();
+	// Only numbered inputs of the enabled node trigger the output
+	return bEnabled && InputPinName.ToString().IsNumeric();
 }
 
 void UFlowNode_LogicalOR::ResetCounter()
 {
 	ExecutionCount = 0;
 }
+
+#if WITH_EDITOR
+FString UFlowNode_LogicalOR::GetStatusString() const
+{
+	if (ExecutionLimit > 1)
+	{
+		return FString::Printf(TEXT("ExecutionCount: %d/%d"), ExecutionCount, ExecutionLimit);
+	}
+
+	return Super::GetStatusString();
+}
+#endif
+
+#if WITH_EDITOR
+const FFlowAgentDoc& UFlowNode_LogicalOR::GetAgentDoc() const
+{
+	static const FFlowAgentDoc Doc = MakeAgentDoc(
+		/*Guidance*/ TEXT("Use to merge multiple parallel branches into a single continuation point. Set ExecutionLimit to 0 for unlimited firings, or to N to block permanently after N total firings until re-enabled."),
+		/*Tags*/     { TEXT("route"), TEXT("logic"), TEXT("merge") },
+		/*Articles*/ {  });
+	return Doc;
+}
+#endif

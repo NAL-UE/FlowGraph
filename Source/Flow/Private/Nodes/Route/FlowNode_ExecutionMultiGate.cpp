@@ -1,22 +1,23 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "Nodes/Route/FlowNode_ExecutionMultiGate.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(FlowNode_ExecutionMultiGate)
 
 UFlowNode_ExecutionMultiGate::UFlowNode_ExecutionMultiGate()
-	: StartIndex(INDEX_NONE)
 {
 #if WITH_EDITOR
 	Category = TEXT("Route");
 	NodeDisplayStyle = FlowNodeStyle::Logic;
 #endif
 
-	FString ResetPinTooltip = TEXT("Finish work of this node.");
-	ResetPinTooltip += LINE_TERMINATOR;
-	ResetPinTooltip += TEXT("Calling In input will start triggering output pins once again.");
+	FFlowPin ResetPin(TEXT("Reset"));
+#if WITH_EDITORONLY_DATA
+	ResetPin.PinToolTip = TEXT("Finish work of this node.");
+	ResetPin.PinToolTip += LINE_TERMINATOR;
+	ResetPin.PinToolTip += TEXT("Calling In input will start triggering output pins once again.");
+#endif
+	InputPins.Add(ResetPin);
 
-	InputPins.Add(FFlowPin(TEXT("Reset"), ResetPinTooltip));
 	SetNumberedOutputPins(0, 1);
 	AllowedSignalModes = {EFlowSignalMode::Enabled, EFlowSignalMode::Disabled};
 }
@@ -62,7 +63,7 @@ void UFlowNode_ExecutionMultiGate::ExecuteInput(const FName& PinName)
 			}
 
 			Completed[Index] = true;
-			TriggerOutput(OutputPins[Index].PinName, false);
+			TriggerOutput(OutputPins[Index].PinName, bLoop && !Completed.Contains(false));
 		}
 		else
 		{
@@ -77,12 +78,7 @@ void UFlowNode_ExecutionMultiGate::ExecuteInput(const FName& PinName)
 			NextOutput = ++NextOutput % OutputPins.Num();
 
 			Completed[CurrentOutput] = true;
-			TriggerOutput(OutputPins[CurrentOutput].PinName, false);
-		}
-
-		if (!Completed.Contains(false) && bLoop)
-		{
-			Finish();
+			TriggerOutput(OutputPins[CurrentOutput].PinName, bLoop && !Completed.Contains(false));
 		}
 	}
 	else if (PinName == TEXT("Reset"))
@@ -91,11 +87,42 @@ void UFlowNode_ExecutionMultiGate::ExecuteInput(const FName& PinName)
 	}
 }
 
+void UFlowNode_ExecutionMultiGate::FastForwardInput(const FName& PinName, const FName& OutputPinName)
+{
+	const int32 OutputIndex = OutputPins.IndexOfByKey(OutputPinName);
+
+	if (Completed.Num() == 0)
+	{
+		Completed.Init(false, OutputPins.Num());
+	}
+
+	if (Completed.IsValidIndex(OutputIndex))
+	{
+		ExecuteInputForAddOns(PinName);
+
+		// Route requires this output, whatever the order or randomness of the gate
+		Completed[OutputIndex] = true;
+		NextOutput = (OutputIndex + 1) % OutputPins.Num();
+		TriggerOutput(OutputPinName, bLoop && !Completed.Contains(false));
+	}
+	else
+	{
+		Super::FastForwardInput(PinName, OutputPinName);
+	}
+}
+
+bool UFlowNode_ExecutionMultiGate::CanFastForward(const FName& InputPinName, const FName& OutputPinName) const
+{
+	// Reset input finishes the gate without triggering any output, opened output doesn't open again until the gate finishes
+	const int32 OutputIndex = OutputPins.IndexOfByKey(OutputPinName);
+	return InputPinName != TEXT("Reset") && !(Completed.IsValidIndex(OutputIndex) && Completed[OutputIndex]);
+}
+
 void UFlowNode_ExecutionMultiGate::Cleanup()
 {
 	NextOutput = 0;
 	Completed.Reset();
-	
+
 	Super::Cleanup();
 }
 
@@ -138,5 +165,16 @@ FString UFlowNode_ExecutionMultiGate::GetNodeDescription() const
 	}
 
 	return Result;
+}
+#endif
+
+#if WITH_EDITOR
+const FFlowAgentDoc& UFlowNode_ExecutionMultiGate::GetAgentDoc() const
+{
+	static const FFlowAgentDoc Doc = MakeAgentDoc(
+		/*Guidance*/ TEXT("Enable bLoop to allow the cycle to wrap back to already-fired outputs without an explicit Reset; leave it off if each output should only ever fire once. StartIndex chooses which pin fires first."),
+		/*Tags*/     { TEXT("route"), TEXT("multigate"), TEXT("random") },
+		/*Articles*/ {  });
+	return Doc;
 }
 #endif

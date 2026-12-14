@@ -7,7 +7,10 @@ public class FlowEditor : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PublicDependencyModuleNames.AddRange(new string[] {
+		PrivateDefinitions.Add("FLOW_WITH_ANGELSCRIPT=0");
+
+		PublicDependencyModuleNames.AddRange(
+		[
 			"AssetSearch",
 			"EditorSubsystem",
 			"Flow",
@@ -15,7 +18,9 @@ public class FlowEditor : ModuleRules
 			"MessageLog"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] {
+		PrivateDependencyModuleNames.AddRange(
+		[
+			"ActorPickerMode",
 			"AIModule", // For BlueprintNodeHelpers::DescribeProperty (could be copy/pasted out to remove editor-only dependency)
 			"ApplicationCore",
 			"AssetDefinition",
@@ -34,6 +39,7 @@ public class FlowEditor : ModuleRules
 			"EngineAssetDefinitions",
 			"GraphEditor",
 			"GameplayTags",
+			"GameplayTagsEditor",
 			"InputCore",
 			"Json",
 			"JsonUtilities",
@@ -48,11 +54,13 @@ public class FlowEditor : ModuleRules
 			"PropertyEditor",
 			"PropertyPath",
 			"RenderCore",
+			"SceneOutliner",
 			"Sequencer",
 			"SequencerCore",
 			"Slate",
 			"SlateCore",
 			"SourceControl",
+			"StructUtilsEditor",
 			"ToolMenus",
 			"UnrealEd"
 		});

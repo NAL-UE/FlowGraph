@@ -5,13 +5,15 @@
 #include "FlowNode_ExecutionSequence.generated.h"
 
 /**
- * Executes all outputs sequentially.
+ * Fires all output pins sequentially in order when its input is triggered.
+ * All connected outputs execute in the same frame unless downstream nodes suspend (async).
+ * Use bSavePinExecutionState to persist which outputs have already fired when save/load is used during gameplay.
  */
 UCLASS(NotBlueprintable, meta = (DisplayName = "Sequence"))
 class FLOW_API UFlowNode_ExecutionSequence final : public UFlowNode
 {
 	GENERATED_BODY()
-	
+
 public:
 	UFlowNode_ExecutionSequence();
 
@@ -26,7 +28,7 @@ protected:
 	 * will automatically execute the updated connections you created.
 	 */
 	UPROPERTY(EditAnywhere, Category = "Sequence")
-	bool bSavePinExecutionState;
+	bool bSavePinExecutionState = true;
 
 	UPROPERTY(SaveGame)
 	TSet<FGuid> ExecutedConnections;
@@ -36,15 +38,24 @@ public:
 	virtual bool CanUserAddOutput() const override { return true; }
 #endif
 
-protected:
 	virtual void ExecuteInput(const FName& PinName) override;
+
+protected:
 	virtual void OnLoad_Implementation() override;
+
+public:
 	virtual void Cleanup() override;
 
+protected:
 	void ExecuteNewConnections();
 
 #if WITH_EDITOR
 public:
 	virtual FString GetNodeDescription() const override;
+#endif
+
+#if WITH_EDITOR
+public:
+	virtual const FFlowAgentDoc& GetAgentDoc() const override;
 #endif
 };

@@ -5,17 +5,40 @@
 
 #include "FlowDataPinValuesStandard.h"
 #include "FlowDataPinResults.h"
+#include "StructUtils/InstancedStruct.h"
 #include "FlowDataPinBlueprintLibrary.generated.h"
 
 struct FFlowDataPinValue;
+class UFlowAssetParams;
 
 /**
  * Auto‑cast operators for blueprint to their inner types
  */
 UCLASS()
-class UFlowDataPinBlueprintLibrary : public UBlueprintFunctionLibrary
+class FLOW_API UFlowDataPinBlueprintLibrary : public UBlueprintFunctionLibrary
 {
 	GENERATED_BODY()
+
+public:
+	/**
+	 * Iterates FFlowDataPinValue_InstancedStruct pins in the Root Flow params and returns the inner FInstancedStruct values
+	 * whose struct type matches (or is a child of) InnerType. Pass null to return all instanced struct values.
+	 * @param FlowAssetProvider Object implementing IFlowAssetProviderInterface (e.g. a UFlowComponent).
+	 * @param InnerType The struct type to filter inner values by. If null, all inner values are returned.
+	 * @return All matching inner FInstancedStruct values across all InstancedStruct data pin entries.
+	 */
+	UFUNCTION(BlueprintCallable, Category = FlowAssetParams, meta = (DefaultToSelf = "FlowAssetProvider"))
+	static TArray<FInstancedStruct> GetRootFlowInstancedStructValues(UObject* FlowAssetProvider, const UScriptStruct* InnerType);
+
+	/**
+	 * Returns all UObject values stored in the Root Flow's FlowAssetParams that are of the given class (or a subclass of it).
+	 * Resolves the FlowAssetParams from the provider's Root Flow automatically.
+	 * @param FlowAssetProvider Object implementing IFlowAssetProviderInterface (e.g. a UFlowComponent).
+	 * @param ObjectClass The UObject subclass to filter by.
+	 * @return All matching UObject values across all Object data pin entries.
+	 */
+	UFUNCTION(BlueprintCallable, Category = FlowAssetParams, meta = (DeterminesOutputType = "ObjectClass", DefaultToSelf = "FlowAssetProvider"))
+	static TArray<UObject*> GetRootFlowObjectParamsByClass(UObject* FlowAssetProvider, TSubclassOf<UObject> ObjectClass);
 
 private:
 	static void ResolveAndExtract_Impl(
@@ -34,15 +57,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = FlowPin, Meta = (BlueprintThreadSafe, DisplayName = "Make Flow Pin"))
 	static UPARAM(DisplayName = "Flow Pin") FFlowPin MakeStruct(FName PinName, FText PinFriendlyName, FString PinToolTip)
 	{
+#if WITH_EDITOR
 		return FFlowPin(PinName, PinFriendlyName, PinToolTip);
+#else
+		return FFlowPin(PinName);
+#endif		
 	}
 
 	UFUNCTION(BlueprintPure, Category = FlowPin, Meta = (BlueprintThreadSafe, DisplayName = "Break Flow Pin"))
-	static void BreakStruct(UPARAM(DisplayName = "Flow Pin") FFlowPin Ref, FName& OutPinName, FText& OutPinFriendlyName, FString& OutPinToolTip)
+	static void BreakStruct(UPARAM(DisplayName = "Flow Pin") FFlowPin Ref, FName& OutPinName, FText& OutPinFriendlyName, FString& OutPinToolTip, FName& OutPinType)
 	{
 		OutPinName = Ref.PinName;
+#if WITH_EDITOR
 		OutPinFriendlyName = Ref.PinFriendlyName;
 		OutPinToolTip = Ref.PinToolTip;
+#endif
+		OutPinType = Ref.GetPinTypeName().Name;
 	}
 
 	/**

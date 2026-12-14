@@ -1,6 +1,8 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
 #pragma once
 
+#include "Runtime/Engine/Public/DrawDebugHelpers.h"
+#include "Layout/Margin.h"
 #include "Templates/SubclassOf.h"
 
 #include "Interfaces/FlowCoreExecutableInterface.h"
@@ -8,6 +10,7 @@
 #include "Interfaces/FlowDataPinValueOwnerInterface.h"
 #include "FlowMessageLog.h"
 #include "FlowTags.h" // used by subclasses
+#include "Nodes/FlowAgentDoc.h"
 #include "FlowTypes.h"
 #include "Types/FlowDataPinResults.h"
 #include "Types/FlowPinConnectionChange.h"
@@ -50,7 +53,7 @@ struct FLOW_API FFlowNodeOverlayIcon
 	/* Name of the brush to use for the icon */
 	UPROPERTY()
 	FName BrushName = NAME_None;
-	
+
 	/* Offset from the top-left corner of the node (position X moves right, positive Y moves down) */
 	UPROPERTY()
 	FVector2D Offset = FVector2D::ZeroVector;
@@ -85,8 +88,6 @@ class FLOW_API UFlowNodeBase
 	GENERATED_BODY()
 
 public:
-	UFlowNodeBase();
-
 	friend class SFlowGraphNode;
 	friend class UFlowAsset;
 	friend class UFlowGraphNode;
@@ -94,6 +95,28 @@ public:
 
 //////////////////////////////////////////////////////////////////////////
 // Node
+
+public:
+	/* Stable identity persisted across saves.
+	 * Nodes inherit it from the graph node.
+	 * AddOns mint their identity at construction. */
+	UPROPERTY()
+	FGuid NodeGuid;
+
+	UFUNCTION(BlueprintCallable, Category = "FlowNode")
+	void SetGuid(const FGuid& NewGuid);
+
+	UFUNCTION(BlueprintPure, Category = "FlowNode")
+	const FGuid& GetGuid() const { return NodeGuid; }
+
+#if WITH_EDITOR
+private:
+	FGuid PreviousGuidForPinRemapping;
+	
+public:	
+	const FGuid& GetPreviousGuidForPinRemapping() const { return PreviousGuidForPinRemapping; }
+	void ClearPreviousGuidForPinRemapping() { PreviousGuidForPinRemapping.Invalidate(); }
+#endif
 
 public:
 	// UObject
@@ -104,9 +127,6 @@ public:
 	virtual void InitializeInstance() override;
 	virtual void DeinitializeInstance() override;
 
-	virtual void PreloadContent() override;
-	virtual void FlushContent() override;
-
 	virtual void OnActivate() override;
 	virtual void ExecuteInput(const FName& PinName) override;
 
@@ -114,8 +134,13 @@ public:
 	virtual void Cleanup() override;
 	// --
 
+protected:
+	void ReleaseInjectedComponentUsers();
+
+public:
 	/* Dispatcher for ExecuteInput to ensure the AddOns get their ExecuteInput calls even if the node/addon. */
 	void ExecuteInputForSelfAndAddOns(const FName& PinName);
+	void ExecuteInputForAddOns(const FName& PinName);
 
 	/* Finish execution of node, it will call Cleanup. */
 	UFUNCTION(BlueprintCallable, Category = "FlowNode")
@@ -142,11 +167,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	virtual int32 GetRandomSeed() const PURE_VIRTUAL(GetRandomSeed, return 0;);
 
-	/* Returns the owning top-level Flow node. */
-	virtual const UFlowNode* GetParentNode() const PURE_VIRTUAL(GetParentNode, return nullptr;);
-
 //////////////////////////////////////////////////////////////////////////
-// Pins	
+// Pins
 
 public:
 	static const FFlowPin* FindFlowPinByName(const FName& PinName, const TArray<FFlowPin>& FlowPins);
@@ -154,7 +176,7 @@ public:
 	virtual bool IsSupportedInputPinName(const FName& PinName) const PURE_VIRTUAL(IsSupportedInputPinName, return true;);
 
 #if WITH_EDITOR
-public:	
+public:
 	// IFlowContextPinSupplierInterface
 	virtual bool SupportsContextPins() const override { return IFlowContextPinSupplierInterface::SupportsContextPins(); }
 	virtual TArray<FFlowPin> GetContextInputs() const override;
@@ -163,20 +185,20 @@ public:
 #endif
 
 	/** Called in the editor when this node's pin connections change. */
-	UFUNCTION(BlueprintImplementableEvent, Category = "FlowNode", DisplayName = "On Editor Pin Connections Changed")	
+	UFUNCTION(BlueprintImplementableEvent, Category = "FlowNode", DisplayName = "On Editor Pin Connections Changed")
 	void K2_OnEditorPinConnectionsChanged(const TArray<FFlowPinConnectionChange>& Changes);
 	virtual void OnEditorPinConnectionsChanged(const TArray<FFlowPinConnectionChange>& Changes) { K2_OnEditorPinConnectionsChanged(Changes); }
 
 //////////////////////////////////////////////////////////////////////////
 // Owners
 
-public:	
+public:
 	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	UFlowAsset* GetFlowAsset() const;
 
 	const UFlowNode* GetFlowNodeSelfOrOwner() const;
 	virtual UFlowNode* GetFlowNodeSelfOrOwner() PURE_VIRTUAL(GetFlowNodeSelfOrOwner, return nullptr;);
-	
+
 	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	UFlowSubsystem* GetFlowSubsystem() const;
 
@@ -192,12 +214,15 @@ public:
 	static TArray<UFlowNodeBase*> BuildFlowNodeBaseAncestorChain(UFlowNodeBase& FromFlowNodeBase, bool bIncludeFromFlowNodeBase);
 
 //////////////////////////////////////////////////////////////////////////
-// AddOn support
+// AddOns
 
 protected:
 	/* Flow Node AddOn attachments. */
-	UPROPERTY(BlueprintReadOnly, Instanced, Category = "FlowNode")
+	UPROPERTY(VisibleInstanceOnly, EditFixedSize, BlueprintReadOnly, Instanced, TextExportTransient, Category = "AddOn Details", meta = (EditFixedOrder, NoResetToDefault))
 	TArray<TObjectPtr<UFlowNodeAddOn>> AddOns;
+
+	/* Replaces AddOns copied from the template with new instances of them. */
+	void InstantiateAddOns();
 
 protected:
 	/* FlowNodes and AddOns may determine which AddOns are eligible to be their children.
@@ -213,6 +238,14 @@ protected:
 public:
 	virtual const TArray<UFlowNodeAddOn*>& GetFlowNodeAddOnChildren() const { return AddOns; }
 
+	/**
+	 * Returns whether another direct child AddOn matches the supplied class or interface.
+	 * The parent may itself be either a Flow node or an AddOn.
+	 * AdditionalAddOnsToAssumeAreChildren represents siblings introduced atomically, such as a multi-paste operation.
+	 * IgnoredAddOn is excluded from both collections.
+	 */
+	bool HasOtherDirectAddOnChildMatching(const UClass& ClassOrInterface, const UFlowNodeAddOn* IgnoredAddOn, const TArray<UFlowNodeAddOn*>& AdditionalAddOnsToAssumeAreChildren) const;
+
 #if WITH_EDITOR
 	virtual TArray<UFlowNodeAddOn*>& GetFlowNodeAddOnChildrenByEditor() { return MutableView(AddOns); }
 	EFlowAddOnAcceptResult CheckAcceptFlowNodeAddOnChild(const UFlowNodeAddOn* AddOnTemplate, const TArray<UFlowNodeAddOn*>& AdditionalAddOnsToAssumeAreChildren) const;
@@ -221,7 +254,7 @@ public:
 	bool IsClassOrImplementsInterface(const UClass& InterfaceOrClass) const
 	{
 		// InterfaceOrClass can either be the AddOn's UClass (or its superclass)
-		// or an interface (the UClass version) that its UClass implements 
+		// or an interface (the UClass version) that its UClass implements
 		return IsA(&InterfaceOrClass) || GetClass()->ImplementsInterface(&InterfaceOrClass);
 	}
 
@@ -254,7 +287,19 @@ public:
 
 	EFlowForEachAddOnFunctionReturnValue ForEachAddOnForClass(const UClass& InterfaceOrClass, const FFlowNodeAddOnFunction& Function, EFlowForEachAddOnChildRule AddOnChildRule = EFlowForEachAddOnChildRule::AllChildren) const;
 
+//////////////////////////////////////////////////////////////////////////
+// Network replication
+
 public:
+	/* Prepares an instance created on a client to receive replicated state.
+	 * Runs instead of InitializeInstance, which prepares the instance for executing the graph. */
+	virtual void InitializeReplica();
+	
+	/* Sends properties marked as UPROPERTY(Replicated) of the owning Flow Node and its AddOns to clients.
+	 * Call it on the server after changing these properties.
+	 * Changes of the activation state are sent without it. */
+	UFUNCTION(BlueprintCallable, Category = "FlowNode")
+	void MarkReplicatedPropertiesDirty();
 
 //////////////////////////////////////////////////////////////////////////
 // Data Pins
@@ -289,7 +334,13 @@ protected:
 private:
 	UFUNCTION(BlueprintPure, Category = DataPins, DisplayName = "Resolve DataPin By Name")
 	FFlowDataPinResult TryResolveDataPin(FName PinName) const;
-	
+
+protected:
+	/* Protected accessor for TryResolveDataPin()'s use
+	 * (we still want "most" flow nodes to not use TryResolveDataPin directly,
+	 * they should be using the template versions below.) */
+	FFlowDataPinResult TryResolveDataPin_SetGraphOutputAccess(const FName PinName) const { return TryResolveDataPin(PinName); }
+
 public:
 	/* Generic single-value resolve & extractor. */
 	template <typename TFlowPinType>
@@ -317,52 +368,6 @@ public:
 
 public:
 
-	// #FlowDataPinLegacy
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Bool", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Bool TryResolveDataPinAsBool(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Int", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Int TryResolveDataPinAsInt(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Float", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Float TryResolveDataPinAsFloat(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Name", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Name TryResolveDataPinAsName(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As String", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_String TryResolveDataPinAsString(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Text", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Text TryResolveDataPinAsText(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Enum", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Enum TryResolveDataPinAsEnum(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Vector", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Vector TryResolveDataPinAsVector(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Rotator", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Rotator TryResolveDataPinAsRotator(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Transform", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Transform TryResolveDataPinAsTransform(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As GameplayTag", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_GameplayTag TryResolveDataPinAsGameplayTag(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As GameplayTagContainer", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_GameplayTagContainer TryResolveDataPinAsGameplayTagContainer(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As InstancedStruct", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_InstancedStruct TryResolveDataPinAsInstancedStruct(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Object", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Object TryResolveDataPinAsObject(const FName& PinName) const;
-
-	UFUNCTION(BlueprintCallable, Category = DataPins, DisplayName = "Try Resolve DataPin As Class", meta = (DeprecatedFunction, DeprecationMessage = "Use TryResolveDataPin (in blueprint) or TryResolveDataPinValue(s) (in code) instead"))
-	FFlowDataPinResult_Class TryResolveDataPinAsClass(const FName& PinName) const;
-	// --
 
 protected:
 	bool TryAddValueToFormatNamedArguments(const FFlowNamedDataPinProperty& NamedDataPinProperty, FFormatNamedArguments& InOutArguments) const;
@@ -376,26 +381,25 @@ protected:
 	TObjectPtr<UEdGraphNode> GraphNode;
 
 	UPROPERTY(EditDefaultsOnly, Category = "FlowNode")
-	uint8 bDisplayNodeTitleWithoutPrefix : 1;
+	uint8 bDisplayNodeTitleWithoutPrefix : 1 = true;
 
-	uint8 bCanDelete : 1 ;
-	uint8 bCanDuplicate : 1;
+	uint8 bCanDelete : 1 = true;
+	uint8 bCanDuplicate : 1 = true;
 
 	UPROPERTY(EditDefaultsOnly, Category = "FlowNode")
-	bool bNodeDeprecated;
+	bool bNodeDeprecated = false;
 
 	/* If this node is deprecated, it might be replaced by another node. */
 	UPROPERTY(EditDefaultsOnly, Category = "FlowNode")
-	TSubclassOf<UFlowNode> ReplacedBy;
+	TSoftClassPtr<UFlowNode> ReplacedBy;
 
+	friend class FScopedFlowNodeReconstructionRequestDeferral;
 	FFlowNodeEvent OnReconstructionRequested;
 	FFlowNodeEvent OnAddOnRequestedParentReconstruction;
 #endif // WITH_EDITORONLY_DATA
 
 #if WITH_EDITOR
 public:
-	virtual void PostLoad() override;
-
 	void SetGraphNode(UEdGraphNode* NewGraphNode);
 	UEdGraphNode* GetGraphNode() const { return GraphNode; }
 
@@ -430,22 +434,23 @@ protected:
 protected:
 	UPROPERTY()
 	FString Category;
-	
-	UPROPERTY(EditDefaultsOnly, Category = "FlowNode", meta = (Categories = "Flow.NodeStyle"))
-	FGameplayTag NodeDisplayStyle;
 
-	/* Deprecated NodeStyle, replaced by NodeDisplayStyle. */
-	UPROPERTY(meta = (DeprecatedProperty, DeprecationMessage = "Use the NodeDisplayStyle instead."))
-	EFlowNodeStyle NodeStyle;
+	UPROPERTY(EditDefaultsOnly, Category = "FlowNode", meta = (Categories = "Flow.NodeStyle"))
+	FGameplayTag NodeDisplayStyle = FlowNodeStyle::Node;
 
 	/* Set Node Style to custom to use your own color for this node (if using Flow.NodeStyle.Custom). */
 	UPROPERTY(EditDefaultsOnly, Category = "FlowNode", DisplayName = "Custom Node Color")
-	FLinearColor NodeColor;
+	FLinearColor NodeColor = FLinearColor::Black;
 
 	/* Optional developer-facing text to explain the configuration of this node when viewed in the editor.
 	 * May be authored or set procedurally via UpdateNodeConfigText and SetNodeConfigText. */
 	UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category = "FlowNode")
 	FText DevNodeConfigText;
+
+	/* Agent-facing documentation for this class. Blueprint classes author this on their CDO; native
+	 * classes override GetAgentDoc() to return a compiled-in constant instead. */
+	UPROPERTY(EditDefaultsOnly, Category = "Agent (MCP)", DisplayName = "Agent Documentation")
+	FFlowAgentDoc AgentDoc;
 #endif // WITH_EDITORONLY_DATA
 
 #if WITH_EDITOR
@@ -458,10 +463,14 @@ public:
 	/* This method allows to have different for every node instance, i.e. Red if node represents enemy, Green if node represents a friend. */
 	virtual bool GetDynamicTitleColor(FLinearColor& OutColor) const;
 
-	virtual FText GetNodeTitle() const { return K2_GetNodeTitle(); }
-	virtual FText GetNodeToolTip() const { return K2_GetNodeToolTip(); }
+	virtual FText GetNodeTitle() const;
+	virtual FText GetNodeToolTip() const;
+
+	bool IsDeprecated() const { return bNodeDeprecated; }
+	const TSoftClassPtr<UFlowNode>& GetReplacedByClass() const { return ReplacedBy; }
 
 	FText GetGeneratedDisplayName() const;
+	static FString GetInheritedNodeKeywords(const UClass* NodeClass);
 
 	/**
 	 * Returns overlay icons to display on this node instance in the editor.
@@ -479,22 +488,43 @@ public:
 	 * @return Returns true if the Node wants to display an icon in the top-right corner.
 	 */
 	virtual bool GetCornerIcon(FName& OutBrushName, FName& OutStyleSetName) const { return false; }
-	
-protected:
-	void EnsureNodeDisplayStyle();
+
+	/** The title border padding used when a node does not override its margin. */
+	static FMargin GetDefaultTitleBorderMargin() { return FMargin(10.0f, 5.0f, 30.0f, 3.0f); }
+
+	/** Returns the title border padding for this node instance. */
+	virtual FMargin GetTitleBorderMargin() const { return GetDefaultTitleBorderMargin(); }
+
+	/* Persists documentation for classes whose defaults serialize AgentDoc. Native overrides should
+	 * return their compiled-in documentation directly. */
+	void SetAgentDoc(const FFlowAgentDoc& InAgentDoc) { AgentDoc = InAgentDoc; }
+
+	/** Returns the agent-facing guidance authored on this class or supplied by a native override. */
+	virtual const FFlowAgentDoc& GetAgentDoc() const { return AgentDoc; }
+
+	/**
+	 * The pin surface a catalog or documentation consumer should report for this class, read from the
+	 * CDO. Defaults to nothing; UFlowNode reports its declared InputPins/OutputPins, and a base that
+	 * generates its pins procedurally overrides this to report what it will generate. Pins
+	 * contributed by attached addons are outside the scope of a CDO and are not reported here.
+	 */
+	virtual void GetCatalogPins(TArray<FFlowPin>& OutInputPins, TArray<FFlowPin>& OutOutputPins) const {}
 #endif // WITH_EDITOR
 
 public:
 	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
 	FText K2_GetNodeTitle() const;
-	
+
 	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
 	FText K2_GetNodeToolTip() const;
+
+	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
+	FString K2_GetNodeCategory() const;
 
 	UFUNCTION(BlueprintPure, Category = "FlowNode")
 	virtual FText GetNodeConfigText() const;
 
-protected:	
+protected:
 	/* Set the editor-only Config Text.
 	 * For displaying config info on the Node in the flow graph, ignored in non-editor builds. */
 	UFUNCTION(BlueprintCallable, Category = "FlowNode")
@@ -504,6 +534,17 @@ protected:
 	 * giving the implementor a chance to update their NodeConfigText (via SetNodeConfigText). */
 	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
 	void UpdateNodeConfigText();
+
+//////////////////////////////////////////////////////////////////////////
+// SaveGame support
+
+public:
+	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
+	bool ShouldSave();
+
+protected:
+	UFUNCTION(BlueprintNativeEvent, Category = "FlowNode")
+	void OnSave();
 
 //////////////////////////////////////////////////////////////////////////
 // Debug support
@@ -522,7 +563,7 @@ public:
 	FString GetAddOnDescriptions() const;
 #endif
 
-protected:	
+protected:
 	/* Short summary of node's content - displayed over node as NodeInfoPopup. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "FlowNode", meta = (DisplayName = "Get Node Description"))
 	FString K2_GetNodeDescription() const;
@@ -540,7 +581,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "FlowNode", meta = (DevelopmentOnly))
 	void LogVerbose(FString Message) const;
 
-#if !UE_BUILD_SHIPPING
+#if !NO_LOGGING || UE_ENABLE_DEBUG_DRAWING
 protected:
 	bool BuildMessage(FString& Message) const;
 #endif

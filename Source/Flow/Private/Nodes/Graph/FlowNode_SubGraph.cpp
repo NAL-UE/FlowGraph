@@ -1,5 +1,4 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "Nodes/Graph/FlowNode_SubGraph.h"
 
 #include "FlowAsset.h"
@@ -17,7 +16,6 @@ FFlowPin UFlowNode_SubGraph::FinishPin(TEXT("Finish"));
 const FName UFlowNode_SubGraph::AssetParams_MemberName = GET_MEMBER_NAME_CHECKED(ThisClass, AssetParams);
 
 UFlowNode_SubGraph::UFlowNode_SubGraph()
-	: bCanInstanceIdenticalAsset(false)
 {
 #if WITH_EDITOR
 	Category = TEXT("Graph");
@@ -35,24 +33,38 @@ bool UFlowNode_SubGraph::CanBeAssetInstanced() const
 	return !Asset.IsNull() && (bCanInstanceIdenticalAsset || Asset.ToString() != GetFlowAsset()->GetTemplateAsset()->GetPathName());
 }
 
-void UFlowNode_SubGraph::PreloadContent()
+EFlowPreloadResult UFlowNode_SubGraph::PreloadContent()
 {
 	if (CanBeAssetInstanced() && GetFlowSubsystem())
 	{
 		GetFlowSubsystem()->CreateSubFlow(this, FString(), true);
 	}
+
+	FLOW_ASSERT_ENUM_MAX(EFlowPreloadResult, 2);
+
+	// TODO (gtaylor) CreateSubFlow is currently synchronous-only,
+	// we could conceivably ADD ASYNC UFlowAsset load
+	// (which could do the call CreateSubFlow after the asset was loaded).
+	return EFlowPreloadResult::Completed;
 }
 
 void UFlowNode_SubGraph::FlushContent()
 {
 	if (CanBeAssetInstanced() && GetFlowSubsystem())
 	{
-		GetFlowSubsystem()->RemoveSubFlow(this, EFlowFinishPolicy::Abort);
+		GetFlowSubsystem()->FinishSubFlow(this, EFlowFinishPolicy::Abort, true);
 	}
 }
 
 void UFlowNode_SubGraph::ExecuteInput(const FName& PinName)
 {
+	// Since this node implements IFlowPreloadableInterface,
+	// we need to call this to allow the PreloadHelper to intercept preload-specific PinNames
+	if (DispatchExecuteInputToPreloadHelper(PinName))
+	{
+		return;
+	}
+
 	if (CanBeAssetInstanced() == false)
 	{
 		if (Asset.IsNull())
@@ -70,6 +82,10 @@ void UFlowNode_SubGraph::ExecuteInput(const FName& PinName)
 
 	if (PinName == TEXT("Start"))
 	{
+		// Results of the previous execution must not be readable while the new one is running.
+		// The cache is refilled when the sub graph writes its outputs or finishes.
+		CachedOutputDataPinValues.Values.Reset();
+
 		if (GetFlowSubsystem())
 		{
 			GetFlowSubsystem()->CreateSubFlow(this);
@@ -83,17 +99,88 @@ void UFlowNode_SubGraph::ExecuteInput(const FName& PinName)
 
 void UFlowNode_SubGraph::Cleanup()
 {
-	if (CanBeAssetInstanced() && GetFlowSubsystem())
+	UFlowSubsystem* FlowSubsystem = GetFlowSubsystem();
+	if (FlowSubsystem && CanBeAssetInstanced())
 	{
-		GetFlowSubsystem()->RemoveSubFlow(this, EFlowFinishPolicy::Keep);
+		const UFlowAsset* SubFlow = FlowSubsystem->GetInstancedSubFlows().FindRef(this);
+		const bool bRemoveInstanceOnCleanup = SubFlow && SubFlow->GetSubGraphFinishPolicy() == ESubGraphFinishPolicy::Deinitialize;
+		FlowSubsystem->FinishSubFlow(this, EFlowFinishPolicy::Keep, bRemoveInstanceOnCleanup);
 	}
 
 	Super::Cleanup();
 }
 
+void UFlowNode_SubGraph::DeinitializeInstance()
+{
+	UFlowSubsystem* FlowSubsystem = GetFlowSubsystem();
+	if (FlowSubsystem && CanBeAssetInstanced())
+	{
+		FlowSubsystem->FinishSubFlow(this, EFlowFinishPolicy::Keep, true);
+	}
+
+	Super::DeinitializeInstance();
+}
+
 void UFlowNode_SubGraph::ForceFinishNode()
 {
 	TriggerFirstOutput(true);
+}
+
+FFlowDataPinResult UFlowNode_SubGraph::TrySupplyDataPin(const FName PinName) const
+{
+	if (PinName == AssetParams_MemberName)
+	{
+		// Prevent infinite recursion by sourcing the AssetParams pin directly
+		// (otherwise, it would attempt to resolve it below and infinitely crash our stack.
+		// don't ask me how I know).
+		return Super::TrySupplyDataPin(PinName);
+	}
+
+	// Check cached output data pin values first — output pins are never "input connected",
+	// so this must come before IsInputConnected to avoid a spurious "unknown input pin" error.
+	if (const TInstancedStruct<FFlowDataPinValue>* CachedValue = CachedOutputDataPinValues.Values.Find(PinName))
+	{
+		if (CachedValue->IsValid())
+		{
+			FFlowDataPinResult Result;
+			Result.Result = EFlowDataPinResolveResult::Success;
+			Result.ResultValue = *CachedValue;
+			return Result;
+		}
+	}
+
+	if (!IsInputConnected(PinName))
+	{
+		const bool bHasAssetParams = IsInputConnected(AssetParams_MemberName) || !AssetParams.IsNull();
+		if (bHasAssetParams)
+		{
+			// If not connected, we can source the value from the asset data params (if available)
+			TObjectPtr<UObject> Value;
+			const EFlowDataPinResolveResult ResultEnum = Super::TryResolveDataPinValue<FFlowPinType_Object>(AssetParams_MemberName, Value);
+			if (FlowPinType::IsSuccess(ResultEnum) && IsValid(Value))
+			{
+				if (const IFlowDataPinValueSupplierInterface* SupplierInterface = Cast<IFlowDataPinValueSupplierInterface>(Value))
+				{
+					return SupplierInterface->TrySupplyDataPin(PinName);
+				}
+				else
+				{
+					LogError(FString::Printf(TEXT("Could not cast object %s to IFlowDataPinValueSupplierInterface!  This is unexpected."), *Value->GetName()));
+
+					return FFlowDataPinResult(EFlowDataPinResolveResult::FailedWithError);
+				}
+			}
+		}
+	}
+
+	// Prefer the standard lookup if the pin is connected
+	// (or if there is no FlowAssetParams to ask)
+	return Super::TrySupplyDataPin(PinName);
+}
+
+void UFlowNode_SubGraph::ReceiveOutputDataSnapshot(const FFlowOutputDataPinValues& Snapshot)
+{
+	CachedOutputDataPinValues = Snapshot;
 }
 
 void UFlowNode_SubGraph::OnLoad_Implementation()
@@ -106,6 +193,12 @@ void UFlowNode_SubGraph::OnLoad_Implementation()
 }
 
 #if WITH_EDITOR
+
+void UFlowNode_SubGraph::SetAsset(UFlowAsset* InAsset)
+{
+	Asset = InAsset;
+	SubscribeToAssetChanges();
+}
 
 FText UFlowNode_SubGraph::K2_GetNodeTitle_Implementation() const
 {
@@ -222,45 +315,22 @@ void UFlowNode_SubGraph::AutoGenerateDataPins(FFlowDataPinValueOwner& ValueOwner
 			}
 		}
 	}
-}
 
-FFlowDataPinResult UFlowNode_SubGraph::TrySupplyDataPin(FName PinName) const
-{
-	if (PinName == AssetParams_MemberName)
+	for (FFlowNamedDataPinProperty Declaration : Asset->GetOutputDataPinDeclarations())
 	{
-		// Prevent infinite recursion by sourcing the AssetParams pin directly 
-		// (otherwise, it would attempt to resolve it below and infinitely crash our stack.
-		// don't ask me how I know).
-		return Super::TrySupplyDataPin(PinName);
-	}
-
-	if (!IsInputConnected(PinName))
-	{
-		const bool bHasAssetParams = IsInputConnected(AssetParams_MemberName) || !AssetParams.IsNull();
-		if (bHasAssetParams)
+		if (!Declaration.IsValid())
 		{
-			// If not connected, we can source the value from the asset data params (if available)
-			TObjectPtr<UObject> Value = nullptr;
-			const EFlowDataPinResolveResult ResultEnum = Super::TryResolveDataPinValue<FFlowPinType_Object>(AssetParams_MemberName, Value);
-			if (FlowPinType::IsSuccess(ResultEnum) && IsValid(Value))
-			{
-				if (const IFlowDataPinValueSupplierInterface* SupplierInterface = Cast<IFlowDataPinValueSupplierInterface>(Value))
-				{
-					return SupplierInterface->TrySupplyDataPin(PinName);
-				}
-				else
-				{
-					LogError(FString::Printf(TEXT("Could not cast object %s to IFlowDataPinValueSupplierInterface!  This is unexpected."), *Value->GetName()));
-
-					return FFlowDataPinResult(EFlowDataPinResolveResult::FailedWithError);
-				}
-			}
+			continue;
 		}
+
+		if (Declaration.DataPinValue.IsValid())
+		{
+			FFlowDataPinValue& Value = Declaration.DataPinValue.GetMutable<FFlowDataPinValue>();
+			Value.bIsInputPin = false;
+		}
+
+		Declaration.AutoGenerateDataPinForProperty(ValueOwner, InOutWorkingData);
 	}
-	
-	// Prefer the standard lookup if the pin is connected 
-	// (or if there is no FlowAssetParams to ask)
-	return Super::TrySupplyDataPin(PinName);
 }
 
 void UFlowNode_SubGraph::PostLoad()
@@ -301,9 +371,9 @@ void UFlowNode_SubGraph::SubscribeToAssetChanges()
 		TWeakObjectPtr<UFlowNode_SubGraph> SelfWeakPtr(this);
 		Asset->OnSubGraphReconstructionRequested.BindLambda([SelfWeakPtr]()
 		{
-			if (SelfWeakPtr.IsValid())
+			if (UFlowNode_SubGraph* Self = SelfWeakPtr.Get())
 			{
-				SelfWeakPtr->OnReconstructionRequested.ExecuteIfBound();
+				Self->OnReconstructionRequested.ExecuteIfBound();
 			}
 		});
 	}
@@ -311,3 +381,14 @@ void UFlowNode_SubGraph::SubscribeToAssetChanges()
 #endif
 
 #undef LOCTEXT_NAMESPACE
+
+#if WITH_EDITOR
+const FFlowAgentDoc& UFlowNode_SubGraph::GetAgentDoc() const
+{
+	static const FFlowAgentDoc Doc = MakeAgentDoc(
+		/*Guidance*/ TEXT("Every name listed in the child asset's CustomInputs and CustomOutputs arrays becomes a matching pin on this node - pair them with Custom Input/Output nodes inside the child to route signals in and out of the sub-graph mid-run. Enabling bCanInstanceIdenticalAsset can cause infinite recursion if the child unconditionally spawns itself; leave it off unless you have a real termination condition."),
+		/*Tags*/     { TEXT("graph"), TEXT("subgraph"), TEXT("composition") },
+		/*Articles*/ {  });
+	return Doc;
+}
+#endif

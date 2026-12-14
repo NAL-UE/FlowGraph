@@ -1,6 +1,6 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "Nodes/Route/FlowNode_Switch.h"
+
 #include "AddOns/FlowNodeAddOn.h"
 #include "FlowSettings.h"
 #include "Interfaces/FlowSwitchCaseInterface.h"
@@ -38,29 +38,37 @@ EFlowAddOnAcceptResult UFlowNode_Switch::AcceptFlowNodeAddOnChild_Implementation
 	return Super::AcceptFlowNodeAddOnChild_Implementation(AddOnTemplate, AdditionalAddOnsToAssumeAreChildren);
 }
 
+FText UFlowNode_Switch::K2_GetNodeTitle_Implementation() const
+{
+	if (!bOnlyTriggerFirstPassingCase && GetDefault<UFlowSettings>()->bUseAdaptiveNodeTitles)
+	{
+		return FText::Format(LOCTEXT("SwitchTitle", "{0} (All Passing)"), {Super::K2_GetNodeTitle_Implementation()});
+	}
+
+	return Super::K2_GetNodeTitle_Implementation();
+}
+
 void UFlowNode_Switch::ExecuteInput(const FName& PinName)
 {
 	int32 TriggeringCaseCount = 0;
 
 	// Trigger the IFlowSwitchCaseInterface addons that pass
-	const EFlowForEachAddOnFunctionReturnValue SwitchCaseResult = 
-		ForEachAddOnForClassConst<UFlowSwitchCaseInterface>(
-			[&TriggeringCaseCount, this](const UFlowNodeAddOn& SwitchCaseAddOn)
+	ForEachAddOnForClassConst<UFlowSwitchCaseInterface>([&TriggeringCaseCount, this](const UFlowNodeAddOn& SwitchCaseAddOn)
+	{
+		const IFlowSwitchCaseInterface* SwitchCaseInterface = CastChecked<IFlowSwitchCaseInterface>(&SwitchCaseAddOn);
+
+		if (IFlowSwitchCaseInterface::Execute_TryTriggerForCase(&SwitchCaseAddOn))
+		{
+			++TriggeringCaseCount;
+
+			if (bOnlyTriggerFirstPassingCase)
 			{
-				const IFlowSwitchCaseInterface* SwitchCaseInterface = CastChecked<IFlowSwitchCaseInterface>(&SwitchCaseAddOn);
+				return EFlowForEachAddOnFunctionReturnValue::BreakWithSuccess;
+			}
+		}
 
-				if (IFlowSwitchCaseInterface::Execute_TryTriggerForCase(&SwitchCaseAddOn))
-				{
-					++TriggeringCaseCount;
-
-					if (bOnlyTriggerFirstPassingCase)
-					{
-						return EFlowForEachAddOnFunctionReturnValue::BreakWithSuccess;
-					}
-				}
-
-				return EFlowForEachAddOnFunctionReturnValue::Continue;
-			});
+		return EFlowForEachAddOnFunctionReturnValue::Continue;
+	});
 
 	if (TriggeringCaseCount == 0)
 	{
@@ -70,14 +78,23 @@ void UFlowNode_Switch::ExecuteInput(const FName& PinName)
 	}
 }
 
-FText UFlowNode_Switch::K2_GetNodeTitle_Implementation() const
+void UFlowNode_Switch::FastForwardInput(const FName& PinName, const FName& OutputPinName)
 {
-	if (!bOnlyTriggerFirstPassingCase && GetDefault<UFlowSettings>()->bUseAdaptiveNodeTitles)
-	{
-		return FText::Format(LOCTEXT("SwitchTitle", "{0} (All Passing)"), { Super::K2_GetNodeTitle_Implementation() });
-	}
+	ExecuteInputForAddOns(PinName);
 
-	return Super::K2_GetNodeTitle_Implementation();
+	// Route requires this case, whatever the case predicates say about the current game state
+	TriggerOutput(OutputPinName, true);
 }
 
 #undef LOCTEXT_NAMESPACE
+
+#if WITH_EDITOR
+const FFlowAgentDoc& UFlowNode_Switch::GetAgentDoc() const
+{
+	static const FFlowAgentDoc Doc = MakeAgentDoc(
+		/*Guidance*/ TEXT("Unlike Branch (True/False only), Switch supports N named cases via attached switch-case AddOns. Set bOnlyTriggerFirstPassingCase = false to allow multiple passing cases to fire in a single Evaluate rather than stopping at the first."),
+		/*Tags*/     { TEXT("route"), TEXT("switch"), TEXT("predicate") },
+		/*Articles*/ {  });
+	return Doc;
+}
+#endif

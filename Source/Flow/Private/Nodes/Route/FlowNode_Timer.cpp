@@ -1,7 +1,5 @@
 // Copyright https://github.com/MothCocoon/FlowGraph/graphs/contributors
-
 #include "Nodes/Route/FlowNode_Timer.h"
-#include "FlowSettings.h"
 
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -13,12 +11,6 @@
 FName UFlowNode_Timer::INPIN_CompletionTime;
 
 UFlowNode_Timer::UFlowNode_Timer()
-	: CompletionTime(1.0f)
-	, StepTime(0.0f)
-	, ResolvedCompletionTime(0.0f)
-	, SumOfSteps(0.0f)
-	, RemainingCompletionTime(0.0f)
-	, RemainingStepTime(0.0f)
 {
 #if WITH_EDITOR
 	Category = TEXT("Route");
@@ -40,7 +32,7 @@ void UFlowNode_Timer::InitializeInstance()
 {
 	Super::InitializeInstance();
 
-	// Initialize to the configured value, 
+	// Initialize to the configured value,
 	// but we will overwrite this with the results of ResolveCompletionTime() when the timer is started
 	ResolvedCompletionTime = CompletionTime;
 }
@@ -65,6 +57,49 @@ void UFlowNode_Timer::ExecuteInput(const FName& PinName)
 	{
 		Restart();
 	}
+}
+
+void UFlowNode_Timer::FastForwardInput(const FName& PinName, const FName& OutputPinName)
+{
+	const bool bFastForwardCompleted = OutputPinName == TEXT("Completed");
+
+	if (bFastForwardCompleted || OutputPinName == TEXT("Step"))
+	{
+		// Timer starts like after a real input
+		if (!PinName.IsNone())
+		{
+			ExecuteInputForSelfAndAddOns(PinName);
+		}
+
+		// Time passes at once, so steps fire like while waiting
+		const int32 MaxSteps = StepTime > 0.0f ? FMath::CeilToInt(ResolvedCompletionTime / StepTime) : 0;
+		for (int32 StepIndex = 0; StepIndex < MaxSteps && GetActivationState() == EFlowNodeState::Active && (bFastForwardCompleted || StepIndex == 0); ++StepIndex)
+		{
+			OnStep();
+		}
+
+		if (bFastForwardCompleted && GetActivationState() == EFlowNodeState::Active)
+		{
+			OnCompletion();
+		}
+
+		// Running timers continue from the fast forwarded step
+		if (!bFastForwardCompleted && GetActivationState() == EFlowNodeState::Active && GetWorld())
+		{
+			GetWorld()->GetTimerManager().SetTimer(StepTimerHandle, this, &UFlowNode_Timer::OnStep, StepTime, true);
+			GetWorld()->GetTimerManager().SetTimer(CompletionTimerHandle, this, &UFlowNode_Timer::OnCompletion, FMath::Max(ResolvedCompletionTime - SumOfSteps, UE_KINDA_SMALL_NUMBER), false);
+		}
+	}
+	else
+	{
+		Super::FastForwardInput(PinName, OutputPinName);
+	}
+}
+
+bool UFlowNode_Timer::CanFastForward(const FName& InputPinName, const FName& OutputPinName) const
+{
+	// Only Skip input finishes the timer by Skipped output, Step output requires step time
+	return (InputPinName == TEXT("Skip")) == (OutputPinName == TEXT("Skipped")) && (OutputPinName != TEXT("Step") || StepTime > 0.0f);
 }
 
 void UFlowNode_Timer::SetTimer()
@@ -107,7 +142,7 @@ float UFlowNode_Timer::ResolveCompletionTime() const
 {
 	// Get the CompletionTime from either the default (property) or the data pin (if connected)
 	float ResolvedTime = CompletionTime;
-	const EFlowDataPinResolveResult TimeResult = TryResolveDataPinValue<FFlowPinType_Float>(INPIN_CompletionTime, ResolvedTime);
+	TryResolveDataPinValue<FFlowPinType_Float>(INPIN_CompletionTime, ResolvedTime);
 
 	return ResolvedTime;
 }
@@ -128,7 +163,11 @@ void UFlowNode_Timer::OnStep()
 
 void UFlowNode_Timer::OnCompletion()
 {
-	TriggerOutput(TEXT("Completed"), true);
+	// Completion scheduled for the next tick outlives the timer finished in the meantime
+	if (GetActivationState() == EFlowNodeState::Active)
+	{
+		TriggerOutput(TEXT("Completed"), true);
+	}
 }
 
 void UFlowNode_Timer::Cleanup()
@@ -183,13 +222,31 @@ void UFlowNode_Timer::OnLoad_Implementation()
 }
 
 #if WITH_EDITOR
+FString UFlowNode_Timer::GetStatusString() const
+{
+	FString ProgressString;
+	if (StepTime > 0.0f)
+	{
+		ProgressString = FString::Printf(TEXT("%.*f"), 2, SumOfSteps);
+	}
+	else if (CompletionTimerHandle.IsValid() && GetWorld())
+	{
+		const float RemainingTime = GetWorld()->GetTimerManager().GetTimerRemaining(CompletionTimerHandle);
+		const float Elapsed = FMath::Max(ResolvedCompletionTime - RemainingTime, 0.0f);
+		ProgressString = FString::Printf(TEXT("%.*f"), 2, Elapsed);
+	}
+
+	if (!ProgressString.IsEmpty())
+	{
+		return FText::Format(LOCTEXT("ProgressStatus", "Progress: {0}"), { FText::FromString(ProgressString) }).ToString();
+	}
+
+	return FString();
+}
 
 void UFlowNode_Timer::UpdateNodeConfigText_Implementation()
 {
-	constexpr bool bErrorIfInputPinNotFound = false;
-	const bool bIsInputConnected = IsInputConnected(INPIN_CompletionTime);
-
-	if (bIsInputConnected)
+	if (IsInputConnected(INPIN_CompletionTime))
 	{
 		// CompletionTime will be sourced from the data pin
 
@@ -227,27 +284,17 @@ void UFlowNode_Timer::UpdateNodeConfigText_Implementation()
 		SetNodeConfigText(FText(LOCTEXT("CompletesNextTick", "Completes in next tick")));
 	}
 }
-
-FString UFlowNode_Timer::GetStatusString() const
-{
-	FString ProgressString;
-	if (StepTime > 0.0f)
-	{
-		ProgressString = FString::Printf(TEXT("%.*f"), 2, SumOfSteps);
-	}
-	else if (CompletionTimerHandle.IsValid() && GetWorld())
-	{
-		ProgressString = FString::Printf(TEXT("%.*f"), 2, GetWorld()->GetTimerManager().GetTimerElapsed(CompletionTimerHandle));
-	}
-
-	if (!ProgressString.IsEmpty())
-	{
-		return FText::Format(LOCTEXT("ProgressStatus", "Progress: {0}"), { FText::FromString(ProgressString) }).ToString();
-	}
-
-	return FString();
-}
-
 #endif
 
 #undef LOCTEXT_NAMESPACE
+
+#if WITH_EDITOR
+const FFlowAgentDoc& UFlowNode_Timer::GetAgentDoc() const
+{
+	static const FFlowAgentDoc Doc = MakeAgentDoc(
+		/*Guidance*/ TEXT("CompletionTime is overridable via an input data pin at runtime - if that pin is connected, the property value is ignored in favor of the resolved data pin value. Set StepTime to 0 to disable periodic Step firings."),
+		/*Tags*/     { TEXT("route"), TEXT("timer"), TEXT("delay") },
+		/*Articles*/ {  });
+	return Doc;
+}
+#endif

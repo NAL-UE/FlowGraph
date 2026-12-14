@@ -7,20 +7,20 @@ public class Flow : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PublicDependencyModuleNames.AddRange(new string[] {
-			"LevelSequence"
-		});
+		PublicDependencyModuleNames.AddRange(
+		[
+			"LevelSequence",
+			"NetCore"
+		]);
 
 		PrivateDependencyModuleNames.AddRange(new string[] {
 			"Core",
 			"CoreUObject",
 			"DeveloperSettings",
 			"Engine",
-			"GameplayAbilities", // for FGameplayTagRequirements
 			"GameplayTags",
 			"MovieScene",
 			"MovieSceneTracks",
-			"NetCore",
 			"Slate",
 			"SlateCore"
 		});
@@ -35,5 +35,7 @@ public class Flow : ModuleRules
 				"UnrealEd"
 			});
 		}
+
+		SetupIrisSupport(target);
 	}
 }
