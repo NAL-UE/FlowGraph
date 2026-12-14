@@ -13,7 +13,8 @@ public class Flow : ModuleRules
 			"NetCore"
 		]);
 
-		PrivateDependencyModuleNames.AddRange(new string[] {
+		PrivateDependencyModuleNames.AddRange(
+		[
 			"Core",
 			"CoreUObject",
 			"DeveloperSettings",
@@ -23,17 +24,18 @@ public class Flow : ModuleRules
 			"MovieSceneTracks",
 			"Slate",
 			"SlateCore"
-		});
+		]);
 
 		if (target.Type == TargetType.Editor)
 		{
-			PublicDependencyModuleNames.AddRange(new string[] {
+			PublicDependencyModuleNames.AddRange(
+			[
 				"GraphEditor",
 				"MessageLog",
 				"PropertyEditor",
 				"SourceControl",
 				"UnrealEd"
-			});
+			]);
 		}
 
 		SetupIrisSupport(target);

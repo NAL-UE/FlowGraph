@@ -16,7 +16,7 @@ public class FlowEditor : ModuleRules
 			"Flow",
 			"FlowDebugger",
 			"MessageLog"
-		});
+		]);
 
 		PrivateDependencyModuleNames.AddRange(
 		[
@@ -63,6 +63,6 @@ public class FlowEditor : ModuleRules
 			"StructUtilsEditor",
 			"ToolMenus",
 			"UnrealEd"
-		});
+		]);
 	}
 }

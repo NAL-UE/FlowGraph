@@ -7,9 +7,10 @@ public class FlowDebugger : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PublicDependencyModuleNames.AddRange(new string[] {
+		PublicDependencyModuleNames.AddRange(
+		[
 			"Flow"
-		});
+		]);
 
 		PrivateDependencyModuleNames.AddRange(
 		[
@@ -20,6 +21,6 @@ public class FlowDebugger : ModuleRules
 			"Engine",
 			"Slate",
 			"SlateCore",
-		});
+		]);
 	}
 }
